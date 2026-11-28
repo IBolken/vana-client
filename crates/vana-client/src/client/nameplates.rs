@@ -1,6 +1,7 @@
 //! Modern actor plates. Their geometry comes from the rendered actor, and the client owns layout and picking.
 
 use super::game_ui::{GameUi, HudFace};
+use crate::render::mtext;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -317,9 +318,9 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             width: 122.0,
-            health_height: 11.0,
+            health_height: 14.0,
             text_scale: 0.85,
-            name_scale: 1.5,
+            name_scale: 1.7,
             offset_x: 0.0,
             offset_y: 0.0,
             gap: 3.0,
@@ -391,7 +392,8 @@ impl Layout {
         let s = p.style;
         let em = scale * s.text_scale;
         let name_em = em * s.name_scale;
-        let name_h = if s.show_name && !p.name.is_empty() { name_em * 20.0 } else { 0.0 };
+        // Give the modern glyphs a compact row with room for their one-pixel shadow.
+        let name_h = if s.show_name && !p.name.is_empty() { mtext::TEXT_EM * name_em + 2.0 * scale } else { 0.0 };
         let bar_h = if s.show_health && p.health.is_some() { scale * s.health_height } else { 0.0 };
         let distance_h = if s.show_distance { 16.0 * em } else { 0.0 };
         let h = name_h + bar_h + distance_h;
@@ -589,12 +591,14 @@ mod tests {
             overrides: mods.actor(42),
         };
         let label = Layout::new(&plate, 1.0, 40.0, now).unwrap();
-        assert!((label.bounds[2] - 51.0).abs() < 0.01);
+        assert!((label.bounds[2] - 57.8).abs() < 0.01);
         assert_eq!(label.bar_h, 0.0);
         plate.health = Some(0);
         let with_health = Layout::new(&plate, 1.0, 40.0, now).unwrap();
         assert_eq!(with_health.bounds[2], plate.style.width);
         assert_eq!(with_health.bar_h, plate.style.health_height);
+        assert!((with_health.name_h - 22.23).abs() < 0.01);
+        assert!((with_health.y + with_health.name_h + with_health.bar_h - 97.0).abs() < 0.01);
         plate.style.opacity = 0.0;
         assert!(Layout::new(&plate, 1.0, 40.0, now).is_none());
     }
