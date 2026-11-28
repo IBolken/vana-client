@@ -45,6 +45,8 @@ fn style(t: &Table) -> mlua::Result<(Option<Mode>, StyleOverride)> {
         ("health_height", &mut s.health_height, 2.0, 48.0),
         ("text_scale", &mut s.text_scale, 0.35, 2.0),
         ("name_scale", &mut s.name_scale, 0.5, 3.0),
+        ("distance_scale", &mut s.distance_scale, 0.35, 2.0),
+        ("name_offset_y", &mut s.name_offset_y, -24.0, 8.0),
         ("offset_x", &mut s.offset_x, -100.0, 100.0),
         ("offset_y", &mut s.offset_y, -100.0, 100.0),
         ("gap", &mut s.gap, 0.0, 30.0),

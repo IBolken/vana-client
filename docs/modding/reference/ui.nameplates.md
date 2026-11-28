@@ -24,8 +24,9 @@ can come from another addon, the player's mode, or the default style.
 | Field | Default | Description |
 | --- | --- | --- |
 | `mode` | Player setting | `off`, `friendly`, `fightable` or `all`. Friendly includes other players, friendly NPCs and trusts. Fightable includes neutral attackable monsters. |
-| `width`, `health_height` | 122, 14 | Bar dimensions in Modern UI units. |
-| `text_scale`, `name_scale` | 0.85, 1.7 | Overall text size and an additional multiplier for the actor name. |
+| `width`, `health_height` | 122, 21 | Bar dimensions in Modern UI units. |
+| `text_scale`, `name_scale`, `distance_scale` | 0.85, 2.5, 0.8 | Overall text size and separate multipliers for the actor's name and distance. |
+| `name_offset_y` | -1 | The name's vertical offset from the row below it, in Modern UI units. Positive values move the name toward the next row. |
 | `opacity` | 1 | Overall opacity, from 0 to 1. |
 | `offset_x`, `offset_y` | 0, 0 | Offset in UI units. Positive Y goes down. A selected plate still clears its marker. |
 | `range` | 30 | Maximum distance from the player in yalms. |

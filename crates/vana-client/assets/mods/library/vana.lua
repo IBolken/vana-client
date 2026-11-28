@@ -637,7 +637,7 @@ function ui.skin.list() end
 --- Gives back every sprite, colour and frame this mod changed.
 function ui.skin.reset() end
 
---- Sets the mod's Modern nameplate mode and style. Fields include mode (off, friendly, fightable or all), width, health_height, text_scale, name_scale, offsets, range, opacity, stack, gap, show_name, show_health, show_percent, show_distance and colours. Each field uses its latest explicit override. nil releases the mod's configuration. Needs ui.native.
+--- Sets the mod's Modern nameplate mode and style. Fields include mode (off, friendly, fightable or all), width, health_height, text_scale, name_scale, distance_scale, name_offset_y, offsets, range, opacity, stack, gap, show_name, show_health, show_percent, show_distance and colours. Each field uses its latest explicit override. nil releases the mod's configuration. Needs ui.native.
 ---@param spec table? Modern nameplate mode and style
 function ui.nameplates.configure(spec) end
 

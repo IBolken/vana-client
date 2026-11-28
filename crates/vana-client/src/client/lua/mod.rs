@@ -3343,11 +3343,14 @@ mod tests {
             }})"#,
         )
         .unwrap();
-        run(&b, "ui.nameplates.configure({name_scale = 2, opacity = 0.5})").unwrap();
+        run(&b, "ui.nameplates.configure({name_scale = 2, distance_scale = 1.5, name_offset_y = 3, opacity = 0.5})")
+            .unwrap();
         let (mode, style) = host.nameplates().config(Mode::Off);
         assert_eq!(mode, Mode::Fightable);
         assert_eq!(style.width, 144.0);
         assert_eq!(style.name_scale, 2.0);
+        assert_eq!(style.distance_scale, 1.5);
+        assert_eq!(style.name_offset_y, 3.0);
         assert_eq!(style.opacity, 0.5);
         run(
             &b,

@@ -544,7 +544,7 @@ pub const FUNCS: &[Func] = &[
     Func {
         ns: "ui.nameplates",
         name: "configure",
-        doc: "Sets the mod's Modern nameplate mode and style. Fields include mode (off, friendly, fightable or all), width, health_height, text_scale, name_scale, offsets, range, opacity, stack, gap, show_name, show_health, show_percent, show_distance and colours. Each field uses its latest explicit override. nil releases the mod's configuration. Needs ui.native.",
+        doc: "Sets the mod's Modern nameplate mode and style. Fields include mode (off, friendly, fightable or all), width, health_height, text_scale, name_scale, distance_scale, name_offset_y, offsets, range, opacity, stack, gap, show_name, show_health, show_percent, show_distance and colours. Each field uses its latest explicit override. nil releases the mod's configuration. Needs ui.native.",
         params: &[("spec", "table?", "Modern nameplate mode and style")],
         ret: "",
     },

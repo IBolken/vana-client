@@ -99,6 +99,8 @@ pub(crate) struct Style {
     pub health_height: f32,
     pub text_scale: f32,
     pub name_scale: f32,
+    pub distance_scale: f32,
+    pub name_offset_y: f32,
     pub offset_x: f32,
     pub offset_y: f32,
     pub gap: f32,
@@ -126,6 +128,8 @@ pub(crate) struct StyleOverride {
     pub health_height: Option<f32>,
     pub text_scale: Option<f32>,
     pub name_scale: Option<f32>,
+    pub distance_scale: Option<f32>,
+    pub name_offset_y: Option<f32>,
     pub offset_x: Option<f32>,
     pub offset_y: Option<f32>,
     pub gap: Option<f32>,
@@ -158,6 +162,8 @@ impl StyleOverride {
             health_height,
             text_scale,
             name_scale,
+            distance_scale,
+            name_offset_y,
             offset_x,
             offset_y,
             gap,
@@ -318,9 +324,11 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             width: 122.0,
-            health_height: 14.0,
+            health_height: 21.0,
             text_scale: 0.85,
-            name_scale: 1.7,
+            name_scale: 2.5,
+            distance_scale: 0.8,
+            name_offset_y: -1.0,
             offset_x: 0.0,
             offset_y: 0.0,
             gap: 3.0,
@@ -378,28 +386,36 @@ struct Layout {
     y: f32,
     width: f32,
     name_h: f32,
+    bar_y: f32,
     bar_h: f32,
     name_em: f32,
+    distance_em: f32,
+    distance: Option<String>,
     em: f32,
     bounds: [f32; 4],
 }
 
 impl Layout {
-    fn new(p: &Plate<'_>, scale: f32, name_width_at_one: f32, now: Instant) -> Option<Self> {
+    fn new(p: &Plate<'_>, scale: f32, measure: impl Fn(&str) -> f32, now: Instant) -> Option<Self> {
         if p.style.opacity <= 0.0 {
             return None;
         }
         let s = p.style;
         let em = scale * s.text_scale;
         let name_em = em * s.name_scale;
-        // Give the modern glyphs a compact row with room for their one-pixel shadow.
-        let name_h = if s.show_name && !p.name.is_empty() { mtext::TEXT_EM * name_em + 2.0 * scale } else { 0.0 };
+        let name_h = if s.show_name && !p.name.is_empty() { mtext::TEXT_EM * name_em } else { 0.0 };
         let bar_h = if s.show_health && p.health.is_some() { scale * s.health_height } else { 0.0 };
-        let distance_h = if s.show_distance { 16.0 * em } else { 0.0 };
-        let h = name_h + bar_h + distance_h;
-        let name_width = if name_h > 0.0 { name_width_at_one * name_em } else { 0.0 };
-        // Name-only plates take the width of their label. Keep the configured width for bars and distance text.
-        let width = if bar_h > 0.0 || distance_h > 0.0 { (s.width * scale).max(name_width) } else { name_width };
+        let distance = s.show_distance.then(|| format!("{:.0} y", p.distance));
+        let distance_em = em * s.distance_scale;
+        let distance_h = if distance.is_some() { 20.0 * distance_em } else { 0.0 };
+        // Positive Y moves the name down relative to the next row. Keep both rows inside the plate's bounds.
+        let offset = if name_h > 0.0 && bar_h + distance_h > 0.0 { s.name_offset_y * scale } else { 0.0 };
+        let bar_y = (name_h - offset).max(0.0);
+        let h = name_h.max(bar_y + bar_h + distance_h);
+        let name_width = if name_h > 0.0 { measure(&p.name) * name_em } else { 0.0 };
+        let distance_width = distance.as_ref().map_or(0.0, |text| measure(text) * distance_em);
+        let bar_width = if bar_h > 0.0 { s.width * scale } else { 0.0 };
+        let width = name_width.max(distance_width).max(bar_width);
         let offset = if p.marker { s.offset_y.min(0.0) - super::modern::POINTER_CLEARANCE } else { s.offset_y };
         let bottom = p.anchor[1] + (offset - 3.0) * scale;
         let x = p.anchor[0] + s.offset_x * scale - width * 0.5;
@@ -412,8 +428,19 @@ impl Layout {
             hi_x = hi_x.max(x + wx + w);
             hi_y = hi_y.max(top + wy + h);
         }
-        let mut layout =
-            Self { x, y: top, width, name_h, bar_h, name_em, em, bounds: [lo_x, lo_y, hi_x - lo_x, hi_y - lo_y] };
+        let mut layout = Self {
+            x,
+            y: top,
+            width,
+            name_h,
+            bar_y,
+            bar_h,
+            name_em,
+            distance_em,
+            distance,
+            em,
+            bounds: [lo_x, lo_y, hi_x - lo_x, hi_y - lo_y],
+        };
         // A low attachment must clear the marker as well as the name and bar.
         if p.marker {
             layout.shift((bottom - hi_y).min(0.0));
@@ -444,8 +471,7 @@ pub(super) fn paint(
     let face = Some(HudFace::Bold);
     let now = Instant::now();
     for p in plates {
-        let measure = if p.style.show_name { gu.width_in(&p.name, face) } else { 0.0 };
-        let Some(mut layout) = Layout::new(p, scale, measure, now) else { continue };
+        let Some(mut layout) = Layout::new(p, scale, |text| gu.width_in(text, face), now) else { continue };
         // Cull offscreen plates before visibility rays and stacking.
         if !intersects_viewport(layout.bounds, viewport) || occluded(p.point) {
             continue;
@@ -462,7 +488,7 @@ pub(super) fn paint(
     }
     // When stacking is off, the selected or closest plate is both in front and the first pick.
     for (p, layout) in placed.into_iter().rev() {
-        let Layout { x, y, width: w, name_h, bar_h, name_em, em, .. } = layout;
+        let Layout { x, y, width: w, name_h, bar_y, bar_h, name_em, distance_em, distance, em, .. } = layout;
         let s = p.style;
         let wash = |c: [u8; 4]| {
             let [r, g, b, a] = c.map(|n| f32::from(n) / 255.0);
@@ -486,7 +512,7 @@ pub(super) fn paint(
         if let Some(hp) = p.health.filter(|_| bar_h > 0.0) {
             let bw = s.width * scale;
             let bx = x + (w - bw) * 0.5;
-            let by = y + name_h;
+            let by = y + bar_y;
             let edge = scale.max(1.0).min(bar_h * 0.25);
             gu.rect(bx, by, bw, bar_h, wash(if p.selected { s.selected_border } else { s.border }));
             gu.rect(bx + edge, by + edge, bw - 2.0 * edge, bar_h - 2.0 * edge, wash(s.background));
@@ -503,8 +529,8 @@ pub(super) fn paint(
                 text(gu, &format!("{hp}%"), by, (bar_h / 16.0).min(em));
             }
         }
-        if s.show_distance {
-            text(gu, &format!("{:.0} y", p.distance), y + name_h + bar_h, em * 0.8);
+        if let Some(distance) = distance {
+            text(gu, &distance, y + bar_y + bar_h, distance_em);
         }
         for widget in p.overrides.widgets().filter(|widget| widget.content.visible(now)) {
             let [wx, wy, w, h] = widget.rect.map(|v| v * scale);
@@ -590,17 +616,27 @@ mod tests {
             style: Style::default(),
             overrides: mods.actor(42),
         };
-        let label = Layout::new(&plate, 1.0, 40.0, now).unwrap();
-        assert!((label.bounds[2] - 57.8).abs() < 0.01);
+        let label = Layout::new(&plate, 1.0, |_| 40.0, now).unwrap();
+        assert!((label.bounds[2] - 85.0).abs() < 0.01);
         assert_eq!(label.bar_h, 0.0);
         plate.health = Some(0);
-        let with_health = Layout::new(&plate, 1.0, 40.0, now).unwrap();
+        let with_health = Layout::new(&plate, 1.0, |_| 40.0, now).unwrap();
         assert_eq!(with_health.bounds[2], plate.style.width);
         assert_eq!(with_health.bar_h, plate.style.health_height);
-        assert!((with_health.name_h - 22.23).abs() < 0.01);
-        assert!((with_health.y + with_health.name_h + with_health.bar_h - 97.0).abs() < 0.01);
+        assert!((with_health.bar_y - with_health.name_h - 1.0).abs() < 0.01);
+        assert!((with_health.y + with_health.bar_y + with_health.bar_h - 97.0).abs() < 0.01);
+        plate.style.name_offset_y = 3.0;
+        let tighter = Layout::new(&plate, 1.0, |_| 40.0, now).unwrap();
+        assert!((with_health.bar_y - tighter.bar_y - 4.0).abs() < 0.01);
+        assert!((tighter.y + tighter.bar_y + tighter.bar_h - 97.0).abs() < 0.01);
+        plate.style.show_distance = true;
+        plate.style.distance_scale = 2.0;
+        let with_distance = Layout::new(&plate, 1.0, |text| if text == "Actor" { 40.0 } else { 90.0 }, now).unwrap();
+        assert_eq!(with_distance.name_em, tighter.name_em);
+        assert!((with_distance.distance_em - 1.7).abs() < 0.01);
+        assert!((with_distance.bounds[2] - 153.0).abs() < 0.01);
         plate.style.opacity = 0.0;
-        assert!(Layout::new(&plate, 1.0, 40.0, now).is_none());
+        assert!(Layout::new(&plate, 1.0, |_| 40.0, now).is_none());
     }
 
     #[test]
@@ -639,8 +675,8 @@ mod tests {
             style: Style { offset_y: 20.0, ..Default::default() },
             overrides: mods.actor(42),
         };
-        let active = Layout::new(&plate, 1.0, 40.0, now).unwrap();
-        let expired = Layout::new(&plate, 1.0, 40.0, now + second * 2).unwrap();
+        let active = Layout::new(&plate, 1.0, |_| 40.0, now).unwrap();
+        let expired = Layout::new(&plate, 1.0, |_| 40.0, now + second * 2).unwrap();
         let marker_top = plate.anchor[1] - super::super::modern::POINTER_CLEARANCE;
         assert!(active.bounds[1] + active.bounds[3] < marker_top);
         assert!(active.y < expired.y);
