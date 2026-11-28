@@ -756,6 +756,7 @@ pub(super) fn install(
         })?,
     )?;
     super::native::install(lua, &ui, &m.id)?;
+    super::nameplates::install(lua, &ui)?;
     super::skin::install(lua, &ui, vm)?;
     g.set("ui", ui)?;
 

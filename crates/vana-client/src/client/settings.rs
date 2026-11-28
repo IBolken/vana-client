@@ -43,6 +43,7 @@ pub struct Settings {
     pub cursor_size: u32,
     pub keys_hide_cursor: bool,
     pub modern_ui: bool,
+    pub(crate) nameplates: super::nameplates::Mode,
     pub modern_scale: u32,
     pub modern_opacity: u32,
     /// The mod packs in priority order (the Mods page; config `mods`).
@@ -93,6 +94,7 @@ impl Settings {
             cursor_size: c.cursor_size,
             keys_hide_cursor: c.keys_hide_cursor,
             modern_ui: c.modern_ui,
+            nameplates: c.nameplates,
             modern_scale: c.modern_scale,
             modern_opacity: pct(c.modern_opacity),
             mods: crate::modpack::merged(&c.mods, &crate::modpack::folders()),
@@ -133,6 +135,7 @@ impl Settings {
         c.cursor_size = self.cursor_size;
         c.keys_hide_cursor = self.keys_hide_cursor;
         c.modern_ui = self.modern_ui;
+        c.nameplates = self.nameplates;
         c.modern_scale = self.modern_scale;
         c.modern_opacity = self.modern_opacity as f32 / 100.0;
         c.mods = self.mods.clone();
@@ -195,6 +198,7 @@ enum Val {
     /// The graphics adapter ("Default" then the app's list).
     Gpu,
     ModernUi,
+    Nameplates,
     ModernScale,
     ModernOpacity,
     ResetPlaces,
@@ -445,6 +449,14 @@ const TABS: [&str; 12] = [
 const PACKS: usize = 10;
 const MODS: usize = 11;
 const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
+
+const NAMEPLATES: SRow = row(
+    "Nameplates",
+    "Replace overhead names with clickable nameplates. Shows health when known.",
+    Val::Nameplates,
+    super::nameplates::Mode::CHOICES,
+    When::Now,
+);
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
@@ -1158,6 +1170,7 @@ impl SettingsUi {
             Val::MoveRate => self.s.move_rate,
             Val::PartyTp => self.s.party_tp as u32,
             Val::ModernUi => self.s.modern_ui as u32,
+            Val::Nameplates => self.s.nameplates as u32,
             Val::ModernScale => self.s.modern_scale,
             Val::ModernOpacity => self.s.modern_opacity,
             Val::ResetPlaces => self.s.reset_places as u32,
@@ -1233,6 +1246,7 @@ impl SettingsUi {
             Val::MoveRate => self.s.move_rate = x,
             Val::PartyTp => self.s.party_tp = x != 0,
             Val::ModernUi => self.s.modern_ui = x != 0,
+            Val::Nameplates => self.s.nameplates = super::nameplates::Mode::from_setting(x),
             Val::ModernScale => self.s.modern_scale = x,
             Val::ModernOpacity => self.s.modern_opacity = x,
             Val::ResetPlaces => self.s.reset_places = x != 0,
@@ -1901,6 +1915,9 @@ impl SettingsUi {
 /// page this state is on. A row left out here (in game, or with the modern interface) is None.
 impl SettingsUi {
     fn find(&self, label: &str) -> Option<Row> {
+        if label == NAMEPLATES.label {
+            return self.s.modern_ui.then(|| Row::from(&NAMEPLATES));
+        }
         let pages = (0..PACKS).map(|t| (Kind::Settings, t)).chain((0..EXTRA_TABS.len()).map(|t| (Kind::Extras, t)));
         let ours = pages
             .flat_map(|(k, t)| rows(k, t, self.in_game, self.s.modern_ui).iter())
@@ -2002,7 +2019,11 @@ impl SettingsUi {
     #[cfg(test)]
     pub fn all_labels(in_game: bool, modern: bool) -> Vec<&'static str> {
         let pages = (0..PACKS).map(|t| (Kind::Settings, t)).chain((0..EXTRA_TABS.len()).map(|t| (Kind::Extras, t)));
-        pages.flat_map(|(k, t)| rows(k, t, in_game, modern).iter()).map(|r| r.label).collect()
+        pages
+            .flat_map(|(k, t)| rows(k, t, in_game, modern).iter())
+            .map(|r| r.label)
+            .chain(modern.then_some(NAMEPLATES.label))
+            .collect()
     }
 }
 
@@ -2630,6 +2651,20 @@ pub(super) fn marker(gu: &mut GameUi, x: f32, y: f32, w: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nameplates_are_a_modern_setting() {
+        let mut ui = SettingsUi::open(&Config::default(), [1280, 800]);
+        ui.s.modern_ui = false;
+        assert!(ui.item("Nameplates").is_none());
+        ui.s.modern_ui = true;
+        let (row, _) = ui.item("Nameplates").unwrap();
+        assert!(matches!(row.ctl, VCtl::Slider { n: 4, at: 0, shown } if shown == "Off"));
+        ui.item_set("Nameplates", 2, true);
+        assert_eq!(ui.s.nameplates, super::super::nameplates::Mode::Fightable);
+        let (row, _) = ui.item("Nameplates").unwrap();
+        assert!(matches!(row.ctl, VCtl::Slider { at: 2, shown, .. } if shown == "Fightable NPCs"));
+    }
 
     /// Neural Rendering's row by its state: the buttons, and the help (the engine's sentences, the DLL's three points,
     /// no download link).

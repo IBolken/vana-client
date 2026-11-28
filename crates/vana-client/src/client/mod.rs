@@ -144,6 +144,7 @@ mod missions;
 mod modupdates;
 mod moogle;
 mod mousecur;
+pub(crate) mod nameplates;
 mod party;
 mod partymenu;
 mod partyreq;
@@ -593,6 +594,7 @@ struct Entity {
     pos: Vec3,
     kind: EntityKind,
     hpp: u8,
+    hpp_known: bool,
     dir: u8,
     /// Where the server last put it; `pos` moves there at the entity's speed.
     target: Vec3,
@@ -2231,6 +2233,7 @@ fn self_entity(w: &World) -> Entity {
         pos: w.pos,
         kind: EntityKind::Player,
         hpp: w.vitals.map_or(100, |v| v.3),
+        hpp_known: w.vitals.is_some(),
         dir: 0,
         target: w.pos,
         motion: w.my_motion,
@@ -2434,7 +2437,14 @@ fn self_plate(world: &World) -> plate::Plate {
     }
 }
 
-fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam::Mat4) {
+fn name_plates(
+    gu: &mut GameUi,
+    world: &World,
+    sw: f32,
+    sh: f32,
+    view_proj: glam::Mat4,
+    target_marker: bool,
+) -> Vec<nameplates::Hit> {
     let project = |p: Vec3| -> Option<(f32, f32, [f32; 2], f32)> {
         let clip = view_proj * p.extend(1.0);
         let s = plate_scale(clip.w)?;
@@ -2451,6 +2461,15 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
     let mut hidden = event::hidden(world);
     hidden.extend(event::nameless(world));
     let looks = world.lua.looks();
+    let custom = world.lua.nameplates();
+    let (mode, style) = if world.modern {
+        custom.config(world.nameplate_mode)
+    } else {
+        (nameplates::Mode::Off, nameplates::Style::default())
+    };
+    let eye = (mode != nameplates::Mode::Off).then(|| App::camera(world).eye);
+    let range_sq = style.range * style.range;
+    let mut health_plates = Vec::new();
     hidden.extend(looks.iter().filter(|(_, l)| l.hidden).map(|(id, _)| *id));
     // Retail draws plates into the scene target before the op 0x0f multiply (FUN_10010d20, MODLOG "Name plates under
     // the screen fade"); ours scale their colour by it, which is the same for an alpha-blended plate.
@@ -2494,7 +2513,49 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
             && named(id)
             && invisible_alpha(world, **id).is_none_or(|k| k > 0.0)
     }) {
-        if let Some((x, y, scale, z)) = plate_point(world, *id).and_then(project) {
+        if let Some((point, (x, y, scale, z))) = plate_point(world, *id).and_then(|p| project(p).map(|at| (p, at))) {
+            let look = looks.get(id);
+            // A mod's name (render.look) as given; the game's gets the modern UI's colon space.
+            let name = match look.and_then(|l| l.name.as_deref()) {
+                Some(n) => n.into(),
+                None if world.modern => colon_space(monstrosity::name(e)),
+                None => monstrosity::name(e).into(),
+            };
+            if let Some(distance_sq) = eye
+                .filter(|_| !e.target_off)
+                .map(|_| e.pos.distance_squared(world.pos))
+                .filter(|&distance_sq| distance_sq <= range_sq)
+            {
+                let category = nameplates::category(world, *id, e);
+                let actor = custom.actor(*id);
+                let enabled = actor.latest(|a| a.enabled).unwrap_or_else(|| mode.includes(category));
+                if enabled {
+                    let selected = world.target == Some(*id);
+                    let marker = selected && target_marker;
+                    let mut anchor = [x, y];
+                    if marker && let Some((tx, ty)) = target_point(world, *id, sw, sh, view_proj) {
+                        anchor = [tx, ty - if world.prompt.is_some() { 10.0 } else { 0.0 }];
+                    }
+                    let style = actor.style(style);
+                    health_plates.push(nameplates::Plate {
+                        id: *id,
+                        name: actor.latest(|a| a.text.as_deref()).map_or(name, std::borrow::Cow::Borrowed),
+                        anchor,
+                        point,
+                        depth: z,
+                        distance: distance_sq.sqrt(),
+                        selected,
+                        marker,
+                        health: nameplates::health(world, *id, e),
+                        colour: actor
+                            .latest(|a| a.health_colour)
+                            .unwrap_or_else(|| style.health_colour(category, nameplates::claimed_by_others(world, e))),
+                        style,
+                        overrides: actor,
+                    });
+                    continue;
+                }
+            }
             // FUN_100819d0: the target's plate alpha pulses, a * (sin(ticks * 16 deg) * 32 + 96) / 128.
             let pulse = if world.target == Some(*id) {
                 let t = world.started.elapsed().as_secs_f32() * 60.0;
@@ -2504,14 +2565,7 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
             };
             // Pre-transformed quads at the projected depth (FUN_10080100): walls in front hide them.
             gu.depth(Some(z));
-            let look = looks.get(id);
             let tint = look.and_then(|l| l.plate_tint()).unwrap_or_else(|| name_colour(*id, e, world, |i| gu.ncol(i)));
-            // A mod's name (render.look) as given; the game's gets the modern UI's colon space.
-            let name = match look.and_then(|l| l.name.as_deref()) {
-                Some(n) => n.into(),
-                None if world.modern => colon_space(monstrosity::name(e)),
-                None => monstrosity::name(e).into(),
-            };
             let p = entity_plate(*id, e);
             let (prefix, icon) = plate::prefix(&p);
             if world.modern {
@@ -2562,6 +2616,10 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
         }
     }
     gu.depth(None);
+    nameplates::paint(gu, &mut health_plates, [sw, sh], m, |point| {
+        eye.zip(world.ground.as_ref())
+            .is_some_and(|(eye, ground)| ground.raycast(eye, point).is_some_and(|hit| hit + 0.05 < eye.distance(point)))
+    })
 }
 
 /// Where the target cursor points (FUN_10153470 -> vtable +0x27c, FUN_100ce6d0): attach point 2 like the name
@@ -2740,6 +2798,7 @@ fn world_hud(
     gu.set_ttf(world.opts.ttf_text);
     let (sw, sh) = (size[0] as f32, size[1] as f32);
     world.ui_wh = (sw, sh);
+    world.nameplate_hits.clear();
     world.battlefield.frame();
     world.lua.set_view_proj(view_proj);
     // The focused list's scroll bar and the wheel, before the windows see the press.
@@ -4347,7 +4406,7 @@ fn world_hud(
     gu.clear();
     gu.modern_skin(world.modern);
     if !world.lua.hides("plates") {
-        name_plates(gu, world, sw, sh, view_proj);
+        world.nameplate_hits = name_plates(gu, world, sw, sh, view_proj, target_up || world.prompt.is_some());
     }
     // FUN_101630e0, first in the UI pass: over the plates (the scene's), under every window.
     credits::draw(gu, world, sw, sh);
@@ -5487,8 +5546,9 @@ fn world_hud(
     if event::cinema(world) {
         gu.clear();
         if !world.lua.hides("plates") {
-            name_plates(gu, world, sw, sh, view_proj);
+            name_plates(gu, world, sw, sh, view_proj, false);
         }
+        world.nameplate_hits.clear();
         // The credits roll is drawn before the windows (FUN_1015f6a0), so cinema mode keeps it.
         credits::draw(gu, world, sw, sh);
         let modern = world.modern;
@@ -5945,6 +6005,7 @@ fn place_mogdoor(w: &mut World) {
             pos,
             kind: EntityKind::Npc,
             hpp: 100,
+            hpp_known: false,
             dir: 0,
             target: pos,
             motion: Default::default(),
@@ -7989,6 +8050,10 @@ struct World {
     party_tp: bool,
     /// Config `modern_ui`: the modern layer draws the windows it has, the retail ones are left out.
     modern: bool,
+    nameplate_mode: nameplates::Mode,
+    nameplate_hits: Vec<nameplates::Hit>,
+    /// HUD window rects this frame; the pointer there cannot pick in the world.
+    hud_blockers: Vec<[f32; 4]>,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
     condense: bool,
     /// The lines later records of their action merge into, and the last action's serial.
@@ -8774,6 +8839,14 @@ enum Confirm {
 }
 
 impl World {
+    fn nameplates_displayed(&self) -> bool {
+        self.modern
+            && !self.ui_hidden
+            && !self.nameplate_hits.is_empty()
+            && !self.lua.hides("plates")
+            && self.lua.nameplates().mode(self.nameplate_mode) != nameplates::Mode::Off
+    }
+
     /// The entity with target index `index`, and its id.
     fn entity_at(&self, index: u16) -> Option<(u32, &Entity)> {
         let id = *self.entity_index.get(&index)?;
@@ -8782,6 +8855,7 @@ impl World {
 
     /// Entity `id` gone: its index goes with it (unless a newer one holds it).
     fn forget_entity(&mut self, id: u32) {
+        self.lua.clear_nameplate_actor(id);
         if let Some(e) = self.entities.remove(&id)
             && self.entity_index.get(&e.index) == Some(&id)
         {
@@ -9132,8 +9206,6 @@ pub struct App {
     /// The lobby's netwait / netbar while an operation runs (client/netwait.rs); a delete's notice after it (8 0x83).
     netwait: Option<netwait::NetWait>,
     deleting: bool,
-    /// HUD window rects this frame; clicks there do not pick in the world.
-    hud_blockers: Vec<[f32; 4]>,
     /// Shut Down finished: close the window.
     exit_requested: bool,
     /// The window was asked to close in the world: a second ask with no logout running closes it at once.
@@ -9474,7 +9546,6 @@ impl App {
             effects_gpu: None,
             lobby_fade: LobbyFade::default(),
             shown: false,
-            hud_blockers: Vec::new(),
             flyover: None,
             flyover_state: LoadState::Idle,
             flyover_next: Vec::new(),
@@ -9579,6 +9650,7 @@ impl App {
         if let Phase::World(w) = &mut self.phase {
             w.party_tp = self.cfg.party_tp;
             w.modern = self.cfg.modern_ui;
+            w.nameplate_mode = self.cfg.nameplates;
             w.condense = self.cfg.modern_condense;
             w.chat.set_fold(self.cfg.modern_ui && self.cfg.modern_condense);
             w.window_opacity = self.cfg.window_opacity.clone();
@@ -10773,6 +10845,9 @@ impl App {
                             zone_uploading: None,
                             party_tp: self.cfg.party_tp,
                             modern: self.cfg.modern_ui,
+                            nameplate_mode: self.cfg.nameplates,
+                            nameplate_hits: Vec::new(),
+                            hud_blockers: Vec::new(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -12291,6 +12366,8 @@ impl App {
                     zone_walk(world);
                     world.entities.clear();
                     world.entity_index.clear();
+                    world.nameplate_hits.clear();
+                    world.lua.clear_nameplate_actors();
                     world.new_challenge = false;
                     // FUN_10093b10: the 0x077 list goes with the zone.
                     world.vis_list.clear();
@@ -12422,6 +12499,7 @@ impl App {
                         pos: Vec3::ZERO,
                         kind: e.kind,
                         hpp: 100,
+                        hpp_known: false,
                         dir: 0,
                         target: Vec3::ZERO,
                         motion: e.motion,
@@ -12647,6 +12725,7 @@ impl App {
                     }
                     if let Some(h) = e.hpp {
                         entry.hpp = h;
+                        entry.hpp_known = true;
                     }
                     if let Some(c) = e.claim {
                         entry.claim = c;
@@ -15667,13 +15746,17 @@ impl App {
         };
         let size = self.window_size;
         let (k, retail_aspect) = (self.ui_k, self.cfg.retail_aspect);
-        let hud = &self.hud_blockers;
         let last_pick = &mut self.last_pick;
         let mut world_click = |phase: &mut Phase, b: (f64, f64), left: bool, drag: bool| -> bool {
-            let on_hud = hud.iter().any(|r| inside(r, (b.0 as f32 * k.0, b.1 as f32 * k.1)));
             let Phase::World(world) = phase else { return false };
+            let on_hud = world.hud_blockers.iter().any(|r| inside(r, (b.0 as f32 * k.0, b.1 as f32 * k.1)));
             let aspect = cfgapply::aspect(size, retail_aspect, world.game.get(0x43));
-            let picked = if left { Self::under_pointer(world, b, size, aspect).0 } else { None };
+            let plate = if left && !drag && !on_hud && !consumed && !target::sub_up(world) {
+                Self::nameplate_under_pointer(world, b, size.map(|n| n as f32))
+            } else {
+                None
+            };
+            let picked = if left && plate.is_none() { Self::under_pointer(world, b, size, aspect).0 } else { None };
             // Ours (the modern UI's mouse contract): a second plain left click on the same actor within the
             // double-click time runs the safe default (talk to an NPC, check anyone else). It gets past the action menu
             // the first click opened, so it does the same whether or not the actor was the target already.
@@ -15686,10 +15769,18 @@ impl App {
                 || event::active(world)
                 || world.typing
                 || world.ui_hidden
-                || (world_window_open(world) && world.prompt.is_none() && !(double && menu_only));
+                || (world_window_open(world) && world.prompt.is_none() && !((double || plate.is_some()) && menu_only));
             if on_hud || gated {
                 *last_pick = None;
                 return false;
+            }
+            if let Some(id) = plate {
+                *last_pick = None;
+                if target::picks_allowed(world) {
+                    world.action_menu = None;
+                    target::pick(world, Some(id));
+                }
+                return true;
             }
             if !drag {
                 fishing::click(world);
@@ -15769,6 +15860,35 @@ impl App {
         let mut c = rig_camera(world).or_else(|| event::camera(world)).unwrap_or_else(|| camera::view(world));
         world.camst.shake.apply(&mut c);
         c
+    }
+
+    fn nameplate_under_pointer(world: &World, cursor: (f64, f64), size: [f32; 2]) -> Option<u32> {
+        if !world.nameplates_displayed() || target::sub_up(world) || event::active(world) {
+            return None;
+        }
+        let (fx, fy) = (cursor.0 as f32 / size[0].max(1.0), cursor.1 as f32 / size[1].max(1.0));
+        let at = (fx * world.ui_wh.0, fy * world.ui_wh.1);
+        if world.hud_blockers.iter().any(|r| inside(r, at)) {
+            return None;
+        }
+        let mut hits = world.nameplate_hits.iter().filter(|p| inside(&p.rect, at)).peekable();
+        hits.peek()?;
+        let hidden = event::hidden(world);
+        let cam = Self::camera(world);
+        let inverse = world.lua.view_proj().inverse();
+        hits.find_map(|p| {
+            if !target::mouse_candidate(world, &hidden, p.id) {
+                return None;
+            }
+            // Hit boxes describe what was submitted. A wall can hide its pixels at this depth.
+            let point = inverse.project_point3(Vec3::new(fx * 2.0 - 1.0, 1.0 - fy * 2.0, p.depth));
+            world
+                .ground
+                .as_ref()
+                .and_then(|g| g.raycast(cam.eye, point))
+                .is_none_or(|hit| hit + 0.05 >= cam.eye.distance(point))
+                .then_some(p.id)
+        })
     }
 
     /// FUN_10083750: the actor under a cursor position and the actors whose screen rect holds it. Candidates
@@ -17701,7 +17821,7 @@ impl App {
                     gu.modern_scale = ctx.pixels_per_point() * self.ui_k.1;
                     gu.set_style(world.game.get(0x12) as usize);
                     window_closes(world, &input.events);
-                    self.hud_blockers = world_hud(
+                    world.hud_blockers = world_hud(
                         gu,
                         world,
                         &input,
@@ -22667,6 +22787,33 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn native_nameplate_modes_and_stack() {
+        use super::nameplates::{Category, Hit, Mode, Style, intersects_viewport, overlaps, stack};
+        assert_eq!(crate::config::Config::default().nameplates, Mode::Off);
+        assert!(Mode::Friendly.includes(Category::Friendly));
+        assert!(!Mode::Fightable.includes(Category::Friendly));
+        assert!(Mode::Fightable.includes(Category::Fightable));
+        assert!(Mode::All.includes(Category::Other));
+        let style = Style::default();
+        assert_eq!(style.range, 30.0);
+        assert_eq!(style.health_colour(Category::Fightable, true), [121, 121, 121, 255]);
+        assert_eq!(style.health_colour(Category::Fightable, false), style.fightable_colour);
+
+        let a = Hit { id: 1, rect: [100.0, 100.0, 120.0, 28.0], depth: 0.6 };
+        let b = Hit { id: 2, rect: [80.0, 68.0, 120.0, 30.0], depth: 0.7 };
+        let gap = 2.0;
+        let rect = stack([90.0, 102.0, 110.0, 26.5], &[a, b], gap);
+        assert_eq!(rect, [90.0, 39.5, 110.0, 26.5]);
+        assert!(!overlaps(rect, a.rect, gap) && !overlaps(rect, b.rect, gap));
+        let side = [250.0, 102.0, 110.0, 26.5];
+        assert_eq!(stack(side, &[a, b], gap), side);
+        let viewport = [320.0, 200.0];
+        assert!(intersects_viewport([-4.0, 32.0, 6.0, 20.0], viewport));
+        assert!(!intersects_viewport([-6.0, 32.0, 6.0, 20.0], viewport));
+        assert!(!intersects_viewport([20.0, 200.0, 6.0, 20.0], viewport));
+    }
 
     /// Ctrl+0, Ctrl+Minus, Ctrl+Plus and Ctrl+Equals are macro keys: the app's context leaves the zoom alone (a plain
     /// egui context would reset or step it).

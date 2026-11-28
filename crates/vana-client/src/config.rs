@@ -518,6 +518,7 @@ pub struct Config {
     /// Not retail (docs/modern-ui.md): the modern UI layer instead of the retail HUD windows it replaces, its panels'
     /// places by character, then panel, and the chat window's font size in points.
     pub modern_ui: bool,
+    pub(crate) nameplates: crate::client::nameplates::Mode,
     /// The modern layer's size in percent of its 1080-line design.
     pub modern_scale: u32,
     /// How opaque the modern windows' backgrounds are (0.1 ..= 1).
@@ -836,6 +837,7 @@ impl Default for Config {
             auto_sort: 0,
             mods: Vec::new(),
             modern_ui: false,
+            nameplates: Default::default(),
             modern_scale: 60,
             modern_opacity: 0.85,
             modern_places: Default::default(),

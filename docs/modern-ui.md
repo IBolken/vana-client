@@ -36,7 +36,8 @@ master 2026-10-27 (kept).
 - **Numbered entries merged.** Mog Wardrobe 1..8 is one Mog Wardrobe showing them all; a piece put in takes the next
   free slot in any of them. The same for every entry with numbered versions (Mog Safe / Safe 2, Config's Misc 1..4
   and the like). User, 2026-10-26.
-- **Nameplates.** Replaced in Modern with plates like the mock-up's; no HP bars over heads. User, 2026-10-26.
+- **Nameplates.** Modern uses overhead names by default. The optional Nameplates setting replaces them for eligible
+  actors with clickable name and health displays. Addons can style the plates and attach content.
 - **Jobs are written WAR22/WHM11**, exactly so (main and level, slash, sub and level). User, 2026-10-26.
 - **Breathing room.** Rows and frames keep a few pixels between their lines and their contents.
 - **Icons.** The pack's icons are placeholders. A full icon set (every job, spell, buff and debuff) may come later;

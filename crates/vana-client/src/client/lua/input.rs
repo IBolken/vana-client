@@ -321,6 +321,7 @@ pub(super) struct State {
     pub mods: ModifiersState,
     /// Window pixels.
     pub cursor: (f64, f64),
+    cursor_in: bool,
     /// Left, right, middle.
     pub buttons: [bool; 3],
     /// Presses a mod took: their repeats and releases are taken too.
@@ -392,8 +393,13 @@ pub(in crate::client) fn window_event(w: &mut World, event: &WindowEvent) -> boo
             let mut s = st.borrow_mut();
             s.held.clear();
             s.buttons = [false; 3];
+            s.cursor_in = false;
             s.taken_keys.clear();
             s.taken_buttons.clear();
+            false
+        }
+        WindowEvent::CursorLeft { .. } => {
+            st.borrow_mut().cursor_in = false;
             false
         }
         WindowEvent::KeyboardInput { event: k, .. } => {
@@ -436,6 +442,10 @@ pub(in crate::client) fn drive_events(w: &mut World, events: Vec<egui::Event>, p
                 code.is_some_and(|c| key_edge(w, c, *pressed, *repeat, Some(m)))
             }
             egui::Event::PointerMoved(p) => moved(w, p.x as f64 * ppp, p.y as f64 * ppp),
+            egui::Event::PointerGone => {
+                w.lua.input.borrow_mut().cursor_in = false;
+                false
+            }
             egui::Event::PointerButton { button, pressed, .. } => {
                 let b = match button {
                     egui::PointerButton::Secondary => MouseButton::Right,
@@ -488,7 +498,11 @@ fn key_edge(w: &mut World, code: K, down: bool, repeat: bool, mods: Option<Modif
 }
 
 fn moved(w: &mut World, x: f64, y: f64) -> bool {
-    w.lua.input.borrow_mut().cursor = (x, y);
+    {
+        let mut input = w.lua.input.borrow_mut();
+        input.cursor = (x, y);
+        input.cursor_in = true;
+    }
     hud_drag(&mut w.lua, x, y);
     filter(w, true, serde_json::json!({"kind": "move", "x": x.round() as i64, "y": y.round() as i64}))
 }
@@ -780,6 +794,13 @@ pub(super) fn cursor(lua: &mlua::Lua) -> (f32, f32) {
     (c.0 as f32, c.1 as f32)
 }
 
+/// The pointer can pick in the world while it is inside, free of modern panels and camera drags.
+pub(super) fn world_cursor(lua: &mlua::Lua) -> Option<(f64, f64)> {
+    let state = shared(lua);
+    let state = state.borrow();
+    (state.cursor_in && !state.over_ui && !state.buttons[1] && !state.buttons[2]).then_some(state.cursor)
+}
+
 fn shared(lua: &mlua::Lua) -> std::rc::Rc<std::cell::RefCell<State>> {
     lua.app_data_ref::<std::rc::Rc<std::cell::RefCell<State>>>().map(|r| r.clone()).unwrap_or_default()
 }
@@ -1056,6 +1077,35 @@ pub(super) fn install(lua: &mlua::Lua, g: &mlua::Table) -> mlua::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_cursor_requires_an_unblocked_pointer() {
+        let lua = mlua::Lua::new();
+        let input = shared(&lua);
+        lua.set_app_data(input.clone());
+        assert_eq!(world_cursor(&lua), None);
+
+        {
+            let mut state = input.borrow_mut();
+            state.cursor = (120.0, 240.0);
+            state.cursor_in = true;
+        }
+        assert_eq!(world_cursor(&lua), Some((120.0, 240.0)));
+        input.borrow_mut().over_ui = true;
+        assert_eq!(world_cursor(&lua), None);
+        {
+            let mut state = input.borrow_mut();
+            state.over_ui = false;
+            state.buttons[1] = true;
+        }
+        assert_eq!(world_cursor(&lua), None);
+        {
+            let mut state = input.borrow_mut();
+            state.buttons[1] = false;
+            state.cursor_in = false;
+        }
+        assert_eq!(world_cursor(&lua), None);
+    }
 
     #[test]
     fn combos() {

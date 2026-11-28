@@ -1,0 +1,645 @@
+//! Modern actor plates. Their geometry comes from the rendered actor, and the client owns layout and picking.
+
+use super::game_ui::{GameUi, HudFace};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Mode {
+    #[default]
+    Off,
+    Friendly,
+    Fightable,
+    All,
+}
+
+impl Mode {
+    pub const CHOICES: &[(u32, &str)] = &[(0, "Off"), (1, "Friendly"), (2, "Fightable NPCs"), (3, "All")];
+
+    pub fn from_setting(value: u32) -> Self {
+        match value {
+            1 => Self::Friendly,
+            2 => Self::Fightable,
+            3 => Self::All,
+            _ => Self::Off,
+        }
+    }
+
+    pub(super) fn includes(self, category: Category) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Friendly => category == Category::Friendly,
+            Self::Fightable => category == Category::Fightable,
+            Self::All => true,
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "off" => Self::Off,
+            "friendly" => Self::Friendly,
+            "fightable" => Self::Fightable,
+            "all" => Self::All,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Category {
+    Friendly,
+    Fightable,
+    Other,
+}
+
+pub(super) fn category(w: &super::World, id: u32, e: &super::Entity) -> Category {
+    use super::net::EntityKind;
+    use super::target;
+    if e.marks.trust {
+        Category::Friendly
+    } else if e.kind == EntityKind::Npc && e.mob && !e.marks.charm && !target::allied(w, id, e) {
+        Category::Fightable
+    } else if target::hostile(w, id, e) {
+        Category::Other
+    } else if e.kind == EntityKind::Player || target::talks_to(w, id) || target::allied(w, id, e) {
+        Category::Friendly
+    } else {
+        Category::Other
+    }
+}
+
+pub(super) fn claimed_by_others(w: &super::World, e: &super::Entity) -> bool {
+    e.mob && e.claim != 0 && e.claim != w.my_id && !w.party.members().any(|m| m.id == e.claim)
+}
+
+pub(super) fn health(w: &super::World, id: u32, e: &super::Entity) -> Option<u8> {
+    if e.no_gauge {
+        return None;
+    }
+    if e.hpp_known {
+        return Some(e.hpp.min(100));
+    }
+    w.party.members().find(|m| m.id == id).map(|m| m.hpp.min(100))
+}
+
+/// A plate's drawn bounds in UI units, with the depth of its actor anchor for picking.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Hit {
+    pub id: u32,
+    pub rect: [f32; 4],
+    pub depth: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Style {
+    pub width: f32,
+    pub health_height: f32,
+    pub text_scale: f32,
+    pub name_scale: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub gap: f32,
+    pub range: f32,
+    pub opacity: f32,
+    pub stack: bool,
+    pub show_name: bool,
+    pub show_health: bool,
+    pub show_percent: bool,
+    pub show_distance: bool,
+    pub name_colour: [u8; 4],
+    pub friendly_colour: [u8; 4],
+    pub fightable_colour: [u8; 4],
+    pub other_colour: [u8; 4],
+    pub claimed_colour: [u8; 4],
+    pub background: [u8; 4],
+    pub border: [u8; 4],
+    pub selected_border: [u8; 4],
+}
+
+/// Fields a mod supplied. Leaving one out lets earlier mods or the client provide it.
+#[derive(Default)]
+pub(crate) struct StyleOverride {
+    pub width: Option<f32>,
+    pub health_height: Option<f32>,
+    pub text_scale: Option<f32>,
+    pub name_scale: Option<f32>,
+    pub offset_x: Option<f32>,
+    pub offset_y: Option<f32>,
+    pub gap: Option<f32>,
+    pub range: Option<f32>,
+    pub opacity: Option<f32>,
+    pub stack: Option<bool>,
+    pub show_name: Option<bool>,
+    pub show_health: Option<bool>,
+    pub show_percent: Option<bool>,
+    pub show_distance: Option<bool>,
+    pub name_colour: Option<[u8; 4]>,
+    pub friendly_colour: Option<[u8; 4]>,
+    pub fightable_colour: Option<[u8; 4]>,
+    pub other_colour: Option<[u8; 4]>,
+    pub claimed_colour: Option<[u8; 4]>,
+    pub background: Option<[u8; 4]>,
+    pub border: Option<[u8; 4]>,
+    pub selected_border: Option<[u8; 4]>,
+}
+
+impl StyleOverride {
+    fn apply(&self, s: &mut Style) {
+        macro_rules! apply {
+            ($($field:ident),+ $(,)?) => {$(
+                s.$field = self.$field.unwrap_or(s.$field);
+            )+};
+        }
+        apply!(
+            width,
+            health_height,
+            text_scale,
+            name_scale,
+            offset_x,
+            offset_y,
+            gap,
+            range,
+            opacity,
+            stack,
+            show_name,
+            show_health,
+            show_percent,
+            show_distance,
+            name_colour,
+            friendly_colour,
+            fightable_colour,
+            other_colour,
+            claimed_colour,
+            background,
+            border,
+            selected_border,
+        );
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Override {
+    pub enabled: Option<bool>,
+    pub text: Option<String>,
+    pub health_colour: Option<[u8; 4]>,
+    pub name_colour: Option<[u8; 4]>,
+    pub border: Option<[u8; 4]>,
+    pub selected_border: Option<[u8; 4]>,
+    pub opacity: Option<f32>,
+    pub width: Option<f32>,
+    pub show_name: Option<bool>,
+    pub show_health: Option<bool>,
+    pub widgets: Vec<Widget>,
+}
+
+pub(crate) struct Widget {
+    /// Position from the base plate's top left, in Modern UI units.
+    pub rect: [f32; 4],
+    pub colour: [u8; 4],
+    pub content: Content,
+}
+
+pub(crate) enum Content {
+    Text(String),
+    Bar { value: f32, label: String, timer: Option<BarTimer> },
+    Status(u16),
+    Rect,
+}
+
+pub(crate) struct BarTimer {
+    pub started: Instant,
+    pub duration: Duration,
+    pub elapsed: Duration,
+}
+
+impl BarTimer {
+    fn fraction(&self, now: Instant) -> Option<f32> {
+        let elapsed = self.elapsed + now.saturating_duration_since(self.started);
+        (elapsed < self.duration).then(|| elapsed.as_secs_f32() / self.duration.as_secs_f32())
+    }
+}
+
+impl Content {
+    fn visible(&self, now: Instant) -> bool {
+        match self {
+            Self::Bar { timer: Some(timer), .. } => timer.fraction(now).is_some(),
+            Self::Text(text) => !text.is_empty(),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ModPlates {
+    configs: Vec<(String, Option<Mode>, StyleOverride)>,
+    actors: HashMap<u32, Vec<(String, Override)>>,
+}
+
+impl ModPlates {
+    pub fn mode(&self, mode: Mode) -> Mode {
+        self.configs.iter().rev().find_map(|(_, want, _)| *want).unwrap_or(mode)
+    }
+
+    pub fn config(&self, mode: Mode) -> (Mode, Style) {
+        let mut style = Style::default();
+        for (_, _, want) in &self.configs {
+            want.apply(&mut style);
+        }
+        (self.mode(mode), style)
+    }
+
+    pub fn set_config(&mut self, owner: String, config: Option<(Option<Mode>, StyleOverride)>) {
+        self.configs.retain(|entry| entry.0 != owner);
+        if let Some((mode, style)) = config {
+            self.configs.push((owner, mode, style));
+        }
+    }
+
+    pub(super) fn actor(&self, id: u32) -> ActorOverrides<'_> {
+        ActorOverrides(self.actors.get(&id).map_or(&[], Vec::as_slice))
+    }
+
+    pub fn set_actor(&mut self, owner: String, id: u32, value: Option<Override>) {
+        let entries = self.actors.entry(id).or_default();
+        entries.retain(|entry| entry.0 != owner);
+        if let Some(value) = value {
+            entries.push((owner, value));
+        } else if entries.is_empty() {
+            self.actors.remove(&id);
+        }
+    }
+
+    pub fn clear_actor(&mut self, id: u32) {
+        self.actors.remove(&id);
+    }
+
+    pub fn clear_actors(&mut self) {
+        self.actors.clear();
+    }
+
+    pub fn forget(&mut self, owner: &str) {
+        self.configs.retain(|entry| entry.0 != owner);
+        self.actors.retain(|_, entries| {
+            entries.retain(|entry| entry.0 != owner);
+            !entries.is_empty()
+        });
+    }
+}
+
+/// An actor's overrides in application order. Each mod keeps its own widgets.
+#[derive(Clone, Copy)]
+pub(super) struct ActorOverrides<'a>(&'a [(String, Override)]);
+
+impl<'a> ActorOverrides<'a> {
+    pub(super) fn latest<T>(self, field: impl Fn(&'a Override) -> Option<T>) -> Option<T> {
+        self.0.iter().rev().find_map(|(_, value)| field(value))
+    }
+
+    pub(super) fn style(self, mut style: Style) -> Style {
+        style.name_colour = self.latest(|a| a.name_colour).unwrap_or(style.name_colour);
+        style.border = self.latest(|a| a.border).unwrap_or(style.border);
+        style.selected_border = self.latest(|a| a.selected_border).unwrap_or(style.selected_border);
+        style.opacity = self.latest(|a| a.opacity).unwrap_or(style.opacity);
+        style.width = self.latest(|a| a.width).unwrap_or(style.width);
+        style.show_name = self.latest(|a| a.show_name).unwrap_or(style.show_name);
+        style.show_health = self.latest(|a| a.show_health).unwrap_or(style.show_health);
+        style
+    }
+
+    pub(super) fn widgets(self) -> impl Iterator<Item = &'a Widget> {
+        self.0.iter().flat_map(|(_, value)| &value.widgets)
+    }
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            width: 122.0,
+            health_height: 11.0,
+            text_scale: 0.85,
+            name_scale: 1.5,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            gap: 3.0,
+            range: 30.0,
+            opacity: 1.0,
+            stack: true,
+            show_name: true,
+            show_health: true,
+            show_percent: false,
+            show_distance: false,
+            name_colour: [245, 244, 239, 255],
+            friendly_colour: [95, 183, 118, 255],
+            fightable_colour: [199, 78, 69, 255],
+            other_colour: [103, 152, 195, 255],
+            claimed_colour: [121, 121, 121, 255],
+            background: [22, 22, 22, 232],
+            border: [5, 5, 5, 240],
+            selected_border: [225, 186, 100, 255],
+        }
+    }
+}
+
+/// The actor data this frame, borrowed from the world and the mods' retained styles.
+pub(super) struct Plate<'a> {
+    pub id: u32,
+    pub name: std::borrow::Cow<'a, str>,
+    pub anchor: [f32; 2],
+    pub point: super::Vec3,
+    pub depth: f32,
+    pub distance: f32,
+    pub selected: bool,
+    pub marker: bool,
+    pub health: Option<u8>,
+    pub colour: [u8; 4],
+    pub style: Style,
+    pub overrides: ActorOverrides<'a>,
+}
+
+impl Style {
+    pub(super) fn health_colour(self, category: Category, claimed: bool) -> [u8; 4] {
+        if claimed {
+            self.claimed_colour
+        } else {
+            match category {
+                Category::Friendly => self.friendly_colour,
+                Category::Fightable => self.fightable_colour,
+                Category::Other => self.other_colour,
+            }
+        }
+    }
+}
+
+struct Layout {
+    x: f32,
+    y: f32,
+    width: f32,
+    name_h: f32,
+    bar_h: f32,
+    name_em: f32,
+    em: f32,
+    bounds: [f32; 4],
+}
+
+impl Layout {
+    fn new(p: &Plate<'_>, scale: f32, name_width_at_one: f32, now: Instant) -> Option<Self> {
+        if p.style.opacity <= 0.0 {
+            return None;
+        }
+        let s = p.style;
+        let em = scale * s.text_scale;
+        let name_em = em * s.name_scale;
+        let name_h = if s.show_name && !p.name.is_empty() { name_em * 20.0 } else { 0.0 };
+        let bar_h = if s.show_health && p.health.is_some() { scale * s.health_height } else { 0.0 };
+        let distance_h = if s.show_distance { 16.0 * em } else { 0.0 };
+        let h = name_h + bar_h + distance_h;
+        let name_width = if name_h > 0.0 { name_width_at_one * name_em } else { 0.0 };
+        // Name-only plates take the width of their label. Keep the configured width for bars and distance text.
+        let width = if bar_h > 0.0 || distance_h > 0.0 { (s.width * scale).max(name_width) } else { name_width };
+        let offset = if p.marker { s.offset_y.min(0.0) - super::modern::POINTER_CLEARANCE } else { s.offset_y };
+        let bottom = p.anchor[1] + (offset - 3.0) * scale;
+        let x = p.anchor[0] + s.offset_x * scale - width * 0.5;
+        let top = bottom - h;
+        let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (x, top, x + width, bottom);
+        for widget in p.overrides.widgets().filter(|widget| widget.content.visible(now)) {
+            let [wx, wy, w, h] = widget.rect.map(|v| v * scale);
+            lo_x = lo_x.min(x + wx);
+            lo_y = lo_y.min(top + wy);
+            hi_x = hi_x.max(x + wx + w);
+            hi_y = hi_y.max(top + wy + h);
+        }
+        let mut layout =
+            Self { x, y: top, width, name_h, bar_h, name_em, em, bounds: [lo_x, lo_y, hi_x - lo_x, hi_y - lo_y] };
+        // A low attachment must clear the marker as well as the name and bar.
+        if p.marker {
+            layout.shift((bottom - hi_y).min(0.0));
+        }
+        (layout.bounds[2] > 0.0 && layout.bounds[3] > 0.0).then_some(layout)
+    }
+
+    fn shift(&mut self, dy: f32) {
+        self.y += dy;
+        self.bounds[1] += dy;
+    }
+}
+
+pub(super) fn paint(
+    gu: &mut GameUi,
+    plates: &mut [Plate<'_>],
+    viewport: [f32; 2],
+    shade: [f32; 3],
+    occluded: impl Fn(super::Vec3) -> bool,
+) -> Vec<Hit> {
+    // The selected plate is placed first and never displaced by a neighbor. Order ties by id.
+    plates.sort_unstable_by(|a, b| {
+        b.selected.cmp(&a.selected).then(a.distance.total_cmp(&b.distance)).then(a.id.cmp(&b.id))
+    });
+    let mut hits = Vec::with_capacity(plates.len());
+    let mut placed = Vec::new();
+    let scale = gu.modern_scale.max(0.1);
+    let face = Some(HudFace::Bold);
+    let now = Instant::now();
+    for p in plates {
+        let measure = if p.style.show_name { gu.width_in(&p.name, face) } else { 0.0 };
+        let Some(mut layout) = Layout::new(p, scale, measure, now) else { continue };
+        // Cull offscreen plates before visibility rays and stacking.
+        if !intersects_viewport(layout.bounds, viewport) || occluded(p.point) {
+            continue;
+        }
+        if p.style.stack && !p.selected {
+            let rect = stack(layout.bounds, &hits, p.style.gap * scale);
+            layout.shift(rect[1] - layout.bounds[1]);
+        }
+        if !intersects_viewport(layout.bounds, viewport) {
+            continue;
+        }
+        hits.push(Hit { id: p.id, rect: layout.bounds, depth: p.depth });
+        placed.push((p, layout));
+    }
+    // When stacking is off, the selected or closest plate is both in front and the first pick.
+    for (p, layout) in placed.into_iter().rev() {
+        let Layout { x, y, width: w, name_h, bar_h, name_em, em, .. } = layout;
+        let s = p.style;
+        let wash = |c: [u8; 4]| {
+            let [r, g, b, a] = c.map(|n| f32::from(n) / 255.0);
+            [
+                (r * shade[0]).clamp(0.0, 1.0),
+                (g * shade[1]).clamp(0.0, 1.0),
+                (b * shade[2]).clamp(0.0, 1.0),
+                a * s.opacity,
+            ]
+        };
+        let text = |gu: &mut GameUi, value: &str, y: f32, em: f32| {
+            let [r, g, b, a] = wash(s.name_colour).map(|v| (v * 128.0).round() as u8);
+            let left = x + (w - gu.width_in(value, face) * em) * 0.5;
+            gu.text_in(value, left + scale, y + scale, [0, 0, 0, a], em, face);
+            gu.text_in(value, left, y, [b, g, r, a], em, face);
+        };
+        gu.depth(Some(p.depth));
+        if name_h > 0.0 {
+            text(gu, &p.name, y, name_em);
+        }
+        if let Some(hp) = p.health.filter(|_| bar_h > 0.0) {
+            let bw = s.width * scale;
+            let bx = x + (w - bw) * 0.5;
+            let by = y + name_h;
+            let edge = scale.max(1.0).min(bar_h * 0.25);
+            gu.rect(bx, by, bw, bar_h, wash(if p.selected { s.selected_border } else { s.border }));
+            gu.rect(bx + edge, by + edge, bw - 2.0 * edge, bar_h - 2.0 * edge, wash(s.background));
+            if hp > 0 {
+                gu.rect(
+                    bx + edge,
+                    by + edge,
+                    (bw - 2.0 * edge) * f32::from(hp) / 100.0,
+                    bar_h - 2.0 * edge,
+                    wash(p.colour),
+                );
+            }
+            if s.show_percent {
+                text(gu, &format!("{hp}%"), by, (bar_h / 16.0).min(em));
+            }
+        }
+        if s.show_distance {
+            text(gu, &format!("{:.0} y", p.distance), y + name_h + bar_h, em * 0.8);
+        }
+        for widget in p.overrides.widgets().filter(|widget| widget.content.visible(now)) {
+            let [wx, wy, w, h] = widget.rect.map(|v| v * scale);
+            let (x, y) = (x + wx, y + wy);
+            let tint = wash(widget.colour);
+            match &widget.content {
+                Content::Rect => gu.rect(x, y, w, h, tint),
+                Content::Status(id) => {
+                    if let Some(key) = gu.status_icon(false, *id) {
+                        gu.image_rect(&key, x, y, w, h, tint);
+                    }
+                }
+                Content::Text(label) => {
+                    let [r, g, b, a] = tint.map(|v| (v * 128.0).round() as u8);
+                    let size = (h / 20.0).min(em).min(w / gu.width_in(label, face).max(1.0));
+                    gu.text_in(label, x, y, [b, g, r, a], size, face);
+                }
+                Content::Bar { value, label, timer } => {
+                    let value = timer.as_ref().map_or(*value, |timer| timer.fraction(now).unwrap_or(1.0));
+                    gu.rect(x, y, w, h, wash(s.background));
+                    if value > 0.0 {
+                        gu.rect(x, y, w * value, h, tint);
+                    }
+                    if !label.is_empty() {
+                        let [r, g, b, a] = wash(s.name_colour).map(|v| (v * 128.0).round() as u8);
+                        let size = (h / 20.0).min(em).min(w / gu.width_in(label, face).max(1.0));
+                        gu.text_in(
+                            label,
+                            x + (w - gu.width_in(label, face) * size).max(0.0) * 0.5,
+                            y,
+                            [b, g, r, a],
+                            size,
+                            face,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    gu.depth(None);
+    hits
+}
+
+pub(super) fn intersects_viewport([x, y, w, h]: [f32; 4], [sw, sh]: [f32; 2]) -> bool {
+    x < sw && y < sh && x + w > 0.0 && y + h > 0.0
+}
+
+pub(super) fn overlaps(a: [f32; 4], b: [f32; 4], gap: f32) -> bool {
+    a[0] < b[0] + b[2] + gap && b[0] < a[0] + a[2] + gap && a[1] < b[1] + b[3] + gap && b[1] < a[1] + a[3] + gap
+}
+
+/// Move upward until the whole plate clears the plates already placed.
+pub(super) fn stack(mut rect: [f32; 4], plates: &[Hit], gap: f32) -> [f32; 4] {
+    while let Some(top) = plates.iter().filter(|p| overlaps(rect, p.rect, gap)).map(|p| p.rect[1]).reduce(f32::min) {
+        let next = top - gap - rect[3];
+        if next >= rect[1] {
+            break;
+        }
+        rect[1] = next;
+    }
+    rect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_uses_label_bounds_and_only_shows_known_health() {
+        let now = Instant::now();
+        let mods = ModPlates::default();
+        let mut plate = Plate {
+            id: 42,
+            name: "Actor".into(),
+            anchor: [100.0, 100.0],
+            point: super::super::Vec3::ZERO,
+            depth: 0.5,
+            distance: 10.0,
+            selected: false,
+            marker: false,
+            health: None,
+            colour: [255; 4],
+            style: Style::default(),
+            overrides: mods.actor(42),
+        };
+        let label = Layout::new(&plate, 1.0, 40.0, now).unwrap();
+        assert!((label.bounds[2] - 51.0).abs() < 0.01);
+        assert_eq!(label.bar_h, 0.0);
+        plate.health = Some(0);
+        let with_health = Layout::new(&plate, 1.0, 40.0, now).unwrap();
+        assert_eq!(with_health.bounds[2], plate.style.width);
+        assert_eq!(with_health.bar_h, plate.style.health_height);
+        plate.style.opacity = 0.0;
+        assert!(Layout::new(&plate, 1.0, 40.0, now).is_none());
+    }
+
+    #[test]
+    fn timed_attachments_resume_and_clear_the_target_marker() {
+        let now = Instant::now();
+        let second = Duration::from_secs(1);
+        let timer = BarTimer { started: now, duration: second * 3, elapsed: second };
+        assert_eq!(timer.fraction(now), Some(1.0 / 3.0));
+        assert_eq!(timer.fraction(now + second), Some(2.0 / 3.0));
+        assert_eq!(timer.fraction(now + second * 2), None);
+
+        let mut mods = ModPlates::default();
+        mods.set_actor(
+            "cast".into(),
+            42,
+            Some(Override {
+                widgets: vec![Widget {
+                    rect: [0.0, 40.0, 130.0, 12.0],
+                    colour: [255; 4],
+                    content: Content::Bar { value: 1.0, label: "Cast".into(), timer: Some(timer) },
+                }],
+                ..Default::default()
+            }),
+        );
+        let plate = Plate {
+            id: 42,
+            name: "Actor".into(),
+            anchor: [100.0, 100.0],
+            point: super::super::Vec3::ZERO,
+            depth: 0.5,
+            distance: 10.0,
+            selected: true,
+            marker: true,
+            health: None,
+            colour: [255; 4],
+            style: Style { offset_y: 20.0, ..Default::default() },
+            overrides: mods.actor(42),
+        };
+        let active = Layout::new(&plate, 1.0, 40.0, now).unwrap();
+        let expired = Layout::new(&plate, 1.0, 40.0, now + second * 2).unwrap();
+        let marker_top = plate.anchor[1] - super::super::modern::POINTER_CLEARANCE;
+        assert!(active.bounds[1] + active.bounds[3] < marker_top);
+        assert!(active.y < expired.y);
+        assert!(active.bounds[2] > expired.bounds[2]);
+    }
+}
