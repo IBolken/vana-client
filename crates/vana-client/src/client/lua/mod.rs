@@ -3334,6 +3334,9 @@ mod tests {
         }
         assert_eq!(a.lua.load("return ui.nameplates.hovered()").eval::<Option<u32>>().unwrap(), None);
         assert_eq!(a.lua.load("return #ui.nameplates.visible()").eval::<usize>().unwrap(), 0);
+        assert_eq!(host.nameplates().mode(), Mode::Off);
+        run(&b, "ui.nameplates.configure({width = 128})").unwrap();
+        assert_eq!(host.nameplates().mode(), Mode::Off);
         run(&a, r#"ui.nameplates.configure({mode = "fightable", width = 144})"#).unwrap();
         run(
             &a,
@@ -3345,7 +3348,7 @@ mod tests {
         .unwrap();
         run(&b, "ui.nameplates.configure({name_scale = 2, distance_scale = 1.5, name_offset_y = 3, opacity = 0.5})")
             .unwrap();
-        let (mode, style) = host.nameplates().config(Mode::Off);
+        let (mode, style) = host.nameplates().config();
         assert_eq!(mode, Mode::Fightable);
         assert_eq!(style.width, 144.0);
         assert_eq!(style.name_scale, 2.0);
@@ -3374,7 +3377,7 @@ mod tests {
         );
         {
             let plates = host.nameplates();
-            let (mode, style) = plates.config(Mode::Off);
+            let (mode, style) = plates.config();
             assert_eq!(mode, Mode::All);
             assert_eq!(style.opacity, 1.0);
             let actor = plates.actor(42);
@@ -3396,7 +3399,7 @@ mod tests {
         .unwrap();
         host.vms.extend([a, b]);
         host.unload(None, 1);
-        let (mode, style) = host.nameplates().config(Mode::Off);
+        let (mode, style) = host.nameplates().config();
         assert_eq!(mode, Mode::Fightable);
         assert_eq!(style.width, 144.0);
         {
@@ -3415,9 +3418,9 @@ mod tests {
         run(&host.vms[0], r#"ui.nameplates.actor(55, {text = "Next"})"#).unwrap();
         host.clear_nameplate_actors();
         assert!(host.nameplates().actor(55).latest(|a| a.text.as_deref()).is_none());
-        assert_eq!(host.nameplates().mode(Mode::Off), Mode::Fightable);
+        assert_eq!(host.nameplates().mode(), Mode::Fightable);
         host.unload(None, 0);
-        assert_eq!(host.nameplates().config(Mode::Off).0, Mode::Off);
+        assert_eq!(host.nameplates().mode(), Mode::Off);
     }
 
     /// Every repository mod's manifest parses and its Lua compiles; settings on our Extras tabs name one and label

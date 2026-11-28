@@ -5,9 +5,9 @@ plates replace the overhead names for the actors they cover. Players can select 
 Vana owns placement, stacking, depth testing and hit testing. Lua can update appearance and content when game data
 changes. Every function here requires the `ui.native` permission.
 
-The player's setting is **Settings → Game → Interface → Nameplates**. It defaults to **Off**. An addon may supply
-a temporary mode and style. The most recent explicit override wins for each field. Clearing an addon's
-configuration restores earlier overrides or the client's defaults. Classic uses its existing labels.
+An addon enables nameplates by setting a mode through this API. Each field uses the most recent explicit override.
+Clearing an addon's configuration restores earlier overrides or the defaults. The default mode is `off`.
+Classic always uses overhead names.
 
 ## `ui.nameplates.configure`
 
@@ -18,12 +18,12 @@ ui.nameplates.configure({
 })
 ```
 
-Passing `nil` clears this addon's configuration. A table replaces its previous configuration. Fields left out
-can come from another addon, the player's mode, or the default style.
+Passing `nil` clears this addon's configuration. A table replaces its previous configuration.
+Omitted fields inherit another addon's override or the default.
 
 | Field | Default | Description |
 | --- | --- | --- |
-| `mode` | Player setting | `off`, `friendly`, `fightable` or `all`. Friendly includes other players, friendly NPCs and trusts. Fightable includes neutral attackable monsters. |
+| `mode` | `off` | `off`, `friendly`, `fightable` or `all`. Friendly includes other players, friendly NPCs and trusts. Fightable includes neutral attackable monsters. |
 | `width`, `health_height` | 122, 21 | Bar dimensions in Modern UI units. |
 | `text_scale`, `name_scale`, `distance_scale` | 0.85, 2.5, 0.8 | Overall text size and separate multipliers for the actor's name and distance. |
 | `name_offset_y` | -1 | The name's vertical offset from the row below it, in Modern UI units. Positive values move the name toward the next row. |
@@ -48,7 +48,7 @@ Overrides expire when the actor despawns or the player changes zones.
 ```lua
 ui.nameplates.actor(actor_id, {
     widgets = {
-        { type = "bar", x = 0, y = 32, w = 120, h = 12, duration = 2.5, text = "Cure",
+        { type = "bar", x = 0, y = 56, w = 120, h = 12, duration = 2.5, text = "Cure",
           colour = {233, 175, 69} },
         { type = "status", x = 0, y = -20, w = 18, h = 18, id = status_id },
     },

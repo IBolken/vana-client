@@ -2,12 +2,10 @@
 
 use super::game_ui::{GameUi, HudFace};
 use crate::render::mtext;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Mode {
     #[default]
     Off,
@@ -17,17 +15,6 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub const CHOICES: &[(u32, &str)] = &[(0, "Off"), (1, "Friendly"), (2, "Fightable NPCs"), (3, "All")];
-
-    pub fn from_setting(value: u32) -> Self {
-        match value {
-            1 => Self::Friendly,
-            2 => Self::Fightable,
-            3 => Self::All,
-            _ => Self::Off,
-        }
-    }
-
     pub(super) fn includes(self, category: Category) -> bool {
         match self {
             Self::Off => false,
@@ -245,16 +232,16 @@ pub(crate) struct ModPlates {
 }
 
 impl ModPlates {
-    pub fn mode(&self, mode: Mode) -> Mode {
-        self.configs.iter().rev().find_map(|(_, want, _)| *want).unwrap_or(mode)
+    pub fn mode(&self) -> Mode {
+        self.configs.iter().rev().find_map(|(_, want, _)| *want).unwrap_or_default()
     }
 
-    pub fn config(&self, mode: Mode) -> (Mode, Style) {
+    pub fn config(&self) -> (Mode, Style) {
         let mut style = Style::default();
         for (_, _, want) in &self.configs {
             want.apply(&mut style);
         }
-        (self.mode(mode), style)
+        (self.mode(), style)
     }
 
     pub fn set_config(&mut self, owner: String, config: Option<(Option<Mode>, StyleOverride)>) {

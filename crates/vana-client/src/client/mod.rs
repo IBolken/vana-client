@@ -144,7 +144,7 @@ mod missions;
 mod modupdates;
 mod moogle;
 mod mousecur;
-pub(crate) mod nameplates;
+mod nameplates;
 mod party;
 mod partymenu;
 mod partyreq;
@@ -2462,11 +2462,8 @@ fn name_plates(
     hidden.extend(event::nameless(world));
     let looks = world.lua.looks();
     let custom = world.lua.nameplates();
-    let (mode, style) = if world.modern {
-        custom.config(world.nameplate_mode)
-    } else {
-        (nameplates::Mode::Off, nameplates::Style::default())
-    };
+    let (mode, style) =
+        if world.modern { custom.config() } else { (nameplates::Mode::Off, nameplates::Style::default()) };
     let eye = (mode != nameplates::Mode::Off).then(|| App::camera(world).eye);
     let range_sq = style.range * style.range;
     let mut health_plates = Vec::new();
@@ -8050,7 +8047,6 @@ struct World {
     party_tp: bool,
     /// Config `modern_ui`: the modern layer draws the windows it has, the retail ones are left out.
     modern: bool,
-    nameplate_mode: nameplates::Mode,
     nameplate_hits: Vec<nameplates::Hit>,
     /// HUD window rects this frame; the pointer there cannot pick in the world.
     hud_blockers: Vec<[f32; 4]>,
@@ -8844,7 +8840,7 @@ impl World {
             && !self.ui_hidden
             && !self.nameplate_hits.is_empty()
             && !self.lua.hides("plates")
-            && self.lua.nameplates().mode(self.nameplate_mode) != nameplates::Mode::Off
+            && self.lua.nameplates().mode() != nameplates::Mode::Off
     }
 
     /// The entity with target index `index`, and its id.
@@ -9650,7 +9646,6 @@ impl App {
         if let Phase::World(w) = &mut self.phase {
             w.party_tp = self.cfg.party_tp;
             w.modern = self.cfg.modern_ui;
-            w.nameplate_mode = self.cfg.nameplates;
             w.condense = self.cfg.modern_condense;
             w.chat.set_fold(self.cfg.modern_ui && self.cfg.modern_condense);
             w.window_opacity = self.cfg.window_opacity.clone();
@@ -10845,7 +10840,6 @@ impl App {
                             zone_uploading: None,
                             party_tp: self.cfg.party_tp,
                             modern: self.cfg.modern_ui,
-                            nameplate_mode: self.cfg.nameplates,
                             nameplate_hits: Vec::new(),
                             hud_blockers: Vec::new(),
                             condense: self.cfg.modern_condense,
@@ -22791,7 +22785,7 @@ mod tests {
     #[test]
     fn native_nameplate_modes_and_stack() {
         use super::nameplates::{Category, Hit, Mode, Style, intersects_viewport, overlaps, stack};
-        assert_eq!(crate::config::Config::default().nameplates, Mode::Off);
+        assert!(!Mode::Off.includes(Category::Friendly));
         assert!(Mode::Friendly.includes(Category::Friendly));
         assert!(!Mode::Fightable.includes(Category::Friendly));
         assert!(Mode::Fightable.includes(Category::Fightable));
