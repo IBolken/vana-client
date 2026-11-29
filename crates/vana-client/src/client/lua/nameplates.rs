@@ -1,11 +1,37 @@
 //! Lua changes retained by the native nameplate renderer (ui.nameplates).
 
-use super::super::nameplates::{BarTimer, Content, Mode, Override, StyleOverride, Widget};
+use super::super::nameplates::{self, Content, Hit, Mode, Override, StyleOverride, Widget, WidgetTimer};
 use super::api::{mod_id, need, world};
+use super::vm::Vm;
 use mlua::{Lua, Table};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+pub(super) fn listens(vm: &Vm) -> bool {
+    vm.suspended.is_none()
+        && (vm.has_handler("nameplate_added") || vm.has_handler("nameplate_removed"))
+        && vm.st.borrow().granted.iter().any(|permission| permission == "ui.native")
+}
+
+pub(super) fn emit_visibility(vm: &Vm, ids: &[u32]) {
+    if !listens(vm) {
+        return;
+    }
+    let old = {
+        let mut state = vm.st.borrow_mut();
+        if state.nameplate_ids == ids {
+            return;
+        }
+        std::mem::replace(&mut state.nameplate_ids, ids.to_vec())
+    };
+    for &id in old.iter().filter(|id| ids.binary_search(id).is_err()) {
+        vm.emit("nameplate_removed", id);
+    }
+    for &id in ids.iter().filter(|id| old.binary_search(id).is_err()) {
+        vm.emit("nameplate_added", id);
+    }
+}
 
 fn info(lua: &Lua) -> Rc<RefCell<super::state::FrameInfo>> {
     lua.app_data_ref::<Rc<RefCell<super::state::FrameInfo>>>().map(|f| f.clone()).unwrap_or_default()
@@ -31,15 +57,17 @@ fn text(t: &Table, key: &str) -> mlua::Result<Option<String>> {
     Ok(t.get::<Option<String>>(key)?.map(|s| s.chars().take(128).collect()))
 }
 
-fn style(t: &Table) -> mlua::Result<(Option<Mode>, StyleOverride)> {
-    let mut s = StyleOverride::default();
-    let mode = t
-        .get::<Option<String>>("mode")?
+fn mode(t: &Table) -> mlua::Result<Option<Mode>> {
+    t.get::<Option<String>>("mode")?
         .map(|value| {
             Mode::parse(&value)
                 .ok_or_else(|| mlua::Error::runtime("nameplates: mode is off, friendly, fightable or all"))
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn style(t: &Table) -> mlua::Result<StyleOverride> {
+    let mut s = StyleOverride::default();
     for (key, field, lo, hi) in [
         ("width", &mut s.width, 24.0, 400.0),
         ("health_height", &mut s.health_height, 2.0, 48.0),
@@ -76,29 +104,40 @@ fn style(t: &Table) -> mlua::Result<(Option<Mode>, StyleOverride)> {
     ] {
         *field = colour(t, key)?;
     }
-    Ok((mode, s))
+    Ok(s)
 }
 
 fn widget(t: Table) -> mlua::Result<Widget> {
+    let anchor = match t.get::<Option<String>>("anchor")?.as_deref() {
+        None | Some("top_left") => [0.0, 0.0],
+        Some("top") => [0.5, 0.0],
+        Some("top_right") => [1.0, 0.0],
+        Some("left") => [0.0, 0.5],
+        Some("center") => [0.5, 0.5],
+        Some("right") => [1.0, 0.5],
+        Some("bottom_left") => [0.0, 1.0],
+        Some("bottom") => [0.5, 1.0],
+        Some("bottom_right") => [1.0, 1.0],
+        _ => return Err(mlua::Error::runtime("nameplates: invalid widget anchor")),
+    };
+    let duration = number(&t, "duration", 0.0, 3600.0)?;
+    let elapsed = number(&t, "elapsed", 0.0, 3600.0)?.unwrap_or_default();
+    let timer = duration.filter(|&seconds| seconds > 0.0).map(|seconds| WidgetTimer {
+        started: Instant::now(),
+        duration: Duration::from_secs_f32(seconds),
+        elapsed: Duration::from_secs_f32(elapsed.min(seconds)),
+    });
     let content = match t.get::<String>("type")?.as_str() {
         "text" => Content::Text(text(&t, "text")?.unwrap_or_default()),
         "rect" => Content::Rect,
         "status" => Content::Status(t.get("id")?),
-        "bar" => {
-            let total = number(&t, "duration", 0.0, 3600.0)?;
-            let elapsed = number(&t, "elapsed", 0.0, 3600.0)?.unwrap_or_default();
-            let timer = total.filter(|&s| s > 0.0).map(|s| BarTimer {
-                started: Instant::now(),
-                duration: Duration::from_secs_f32(s),
-                elapsed: Duration::from_secs_f32(elapsed.min(s)),
-            });
-            Content::Bar {
-                value: number(&t, "value", 0.0, 1.0)?.unwrap_or(1.0),
-                label: text(&t, "text")?.unwrap_or_default(),
-                timer,
-            }
-        }
-        _ => return Err(mlua::Error::runtime("nameplates: widget type is text, rect, status or bar")),
+        "icon" => Content::Icon(super::window::Icon::of(t.get::<Option<String>>("kind")?.as_deref(), t.get("id")?)),
+        "bar" => Content::Bar {
+            value: number(&t, "value", 0.0, 1.0)?.unwrap_or(1.0),
+            label: text(&t, "text")?.unwrap_or_default(),
+            reverse: t.get::<Option<bool>>("reverse")?.unwrap_or(false),
+        },
+        _ => return Err(mlua::Error::runtime("nameplates: widget type is text, rect, status, icon or bar")),
     };
     Ok(Widget {
         rect: [
@@ -107,7 +146,9 @@ fn widget(t: Table) -> mlua::Result<Widget> {
             number(&t, "w", 1.0, 400.0)?.unwrap_or(18.0),
             number(&t, "h", 1.0, 160.0)?.unwrap_or(18.0),
         ],
+        anchor,
         colour: colour(&t, "colour")?.unwrap_or([255; 4]),
+        timer,
         content,
     })
 }
@@ -125,15 +166,34 @@ fn actor(t: &Table) -> mlua::Result<Override> {
         enabled: t.get("enabled")?,
         text: text(t, "text")?,
         health_colour: colour(t, "health_colour")?,
-        name_colour: colour(t, "name_colour")?,
-        border: colour(t, "border")?,
-        selected_border: colour(t, "selected_border")?,
-        opacity: number(t, "opacity", 0.0, 1.0)?,
-        width: number(t, "width", 24.0, 400.0)?,
-        show_name: t.get("show_name")?,
-        show_health: t.get("show_health")?,
+        style: style(t)?,
         widgets,
     })
+}
+
+fn plate_value(lua: &Lua, w: &super::World, hit: &Hit, window: [f32; 2]) -> mlua::Result<Option<Table>> {
+    let Some(actor) = w.entities.get(&hit.id) else { return Ok(None) };
+    let [sx, sy] = [window[0] / w.ui_wh.0.max(1.0), window[1] / w.ui_wh.1.max(1.0)];
+    let [x, y, width, height] = hit.rect;
+    let [bx, by, bw, bh] = hit.base;
+    let plate = lua.create_table()?;
+    plate.set("id", hit.id)?;
+    plate.set("x", x * sx)?;
+    plate.set("y", y * sy)?;
+    plate.set("w", width * sx)?;
+    plate.set("h", height * sy)?;
+    plate.set("base_x", bx * sx)?;
+    plate.set("base_y", by * sy)?;
+    plate.set("base_w", bw * sx)?;
+    plate.set("base_h", bh * sy)?;
+    plate.set("anchor_x", hit.anchor[0] * sx)?;
+    plate.set("anchor_y", hit.anchor[1] * sy)?;
+    plate.set("category", nameplates::category(w, hit.id, actor).name())?;
+    plate.set("selected", w.target == Some(hit.id))?;
+    plate.set("claimed_by_others", nameplates::claimed_by_others(w, actor))?;
+    plate.set("hpp", nameplates::health(w, hit.id, actor))?;
+    plate.set("distance", actor.pos.distance(w.pos))?;
+    Ok(Some(plate))
 }
 
 pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
@@ -142,9 +202,16 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
         "configure",
         lua.create_function(|lua, spec: Option<Table>| {
             need(lua, "ui.native")?;
-            let value = spec.as_ref().map(style).transpose()?;
+            let value = spec.as_ref().map(|t| Ok::<_, mlua::Error>((mode(t)?, style(t)?))).transpose()?;
             info(lua).borrow_mut().nameplates.set_config(mod_id(lua)?, value);
             Ok(())
+        })?,
+    )?;
+    plates.set(
+        "mode",
+        lua.create_function(|lua, ()| {
+            need(lua, "ui.native")?;
+            Ok(info(lua).borrow().nameplates.mode().name())
         })?,
     )?;
     plates.set(
@@ -154,6 +221,15 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
             let value = spec.as_ref().map(actor).transpose()?;
             info(lua).borrow_mut().nameplates.set_actor(mod_id(lua)?, id, value);
             Ok(())
+        })?,
+    )?;
+    plates.set(
+        "get",
+        lua.create_function(|lua, id: u32| {
+            need(lua, "ui.native")?;
+            let Some(w) = world(lua).ok().filter(|w| w.nameplates_displayed()) else { return Ok(None) };
+            let Some(hit) = w.nameplate_hits.iter().find(|hit| hit.id == id) else { return Ok(None) };
+            plate_value(lua, w, hit, info(lua).borrow().window)
         })?,
     )?;
     plates.set(
@@ -174,17 +250,13 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
             need(lua, "ui.native")?;
             let out = lua.create_table()?;
             let Some(w) = world(lua).ok().filter(|w| w.nameplates_displayed()) else { return Ok(out) };
-            let [ww, wh] = info(lua).borrow().window;
-            let scale = [ww / w.ui_wh.0.max(1.0), wh / w.ui_wh.1.max(1.0)];
-            for (i, hit) in w.nameplate_hits.iter().filter(|hit| w.entities.contains_key(&hit.id)).enumerate() {
-                let [x, y, width, height] = hit.rect;
-                let plate = lua.create_table()?;
-                plate.set("id", hit.id)?;
-                plate.set("x", x * scale[0])?;
-                plate.set("y", y * scale[1])?;
-                plate.set("w", width * scale[0])?;
-                plate.set("h", height * scale[1])?;
-                out.raw_set(i + 1, plate)?;
+            let window = info(lua).borrow().window;
+            let mut index = 1;
+            for hit in &w.nameplate_hits {
+                if let Some(value) = plate_value(lua, w, hit, window)? {
+                    out.raw_set(index, value)?;
+                    index += 1;
+                }
             }
             Ok(out)
         })?,

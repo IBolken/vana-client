@@ -14,6 +14,8 @@
 ---| "party_invite" # We were invited to a party or an alliance (s2c 0x0DC).
 ---| "examined" # Someone examined us (/check; message 89).
 ---| "frame" # Every frame (prefer timers and events: this one costs time every frame).
+---| "nameplate_added" # An actor's nameplate became visible in the last rendered frame. Needs ui.native.
+---| "nameplate_removed" # An actor's nameplate stopped being visible. The actor may still be in the world. Needs ui.native.
 ---| "hp_change" # Our HP changed.
 ---| "mp_change" # Our MP changed.
 ---| "tp_change" # Our TP changed.
@@ -641,7 +643,11 @@ function ui.skin.reset() end
 ---@param spec table? Nameplate mode and style
 function ui.nameplates.configure(spec) end
 
---- Sets this mod's retained style and widgets on one actor's nameplate. Style fields use their latest explicit override and widgets from different mods are combined. Fields include enabled, text, health_colour, name_colour, border, selected_border, opacity, width, show_name, show_health and widgets (text, rect, status or bar). nil releases this mod's override. Needs ui.native.
+--- Returns the effective nameplate mode, including overrides from other mods. Needs ui.native.
+---@return 'off'|'friendly'|'fightable'|'all'
+function ui.nameplates.mode() end
+
+--- Sets this mod's retained style and widgets on one actor's nameplate. Accepts the configure style fields plus enabled, text, health_colour and widgets. Widgets from different mods are combined. Widget types are text, rect, status, icon and bar. Widgets can be anchored and timed. nil releases this mod's override. Needs ui.native.
 ---@param id integer actor's server id
 ---@param spec table? override and widget list
 function ui.nameplates.actor(id, spec) end
@@ -650,8 +656,13 @@ function ui.nameplates.actor(id, spec) end
 ---@return integer?
 function ui.nameplates.hovered() end
 
---- Nameplates placed in the last rendered frame, with server ids and bounds in window pixels. The selected plate and nearer plates come first. Empty with no plates. Needs ui.native.
----@return {id: integer, x: number, y: number, w: number, h: number}[]
+--- Returns the same entry as visible for one actor, or nil if its plate was not visible. Needs ui.native.
+---@param id integer actor's server id
+---@return table?
+function ui.nameplates.get(id) end
+
+--- Nameplates placed in the last rendered frame, with server ids, bounds (including and excluding widgets), anchor coordinates and current actor data. Geometry is in window pixels. Actor fields include category, distance, hpp when known, selected and claimed_by_others. The selected plate and nearer plates come first. Needs ui.native.
+---@return {id: integer, x: number, y: number, w: number, h: number, base_x: number, base_y: number, base_w: number, base_h: number, anchor_x: number, anchor_y: number, category: string, distance: number, hpp: integer?, selected: boolean, claimed_by_others: boolean}[]
 function ui.nameplates.visible() end
 
 --- Releases this mod's nameplate configuration and all its actor overrides. Needs ui.native.
@@ -1837,6 +1848,8 @@ function settings.get(key) end
 --   party_invite(from: string, kind: 'party'|'alliance'): We were invited to a party or an alliance (s2c 0x0DC).
 --   examined(id: integer, name: string): Someone examined us (/check; message 89).
 --   frame(dt: number): Every frame (prefer timers and events: this one costs time every frame).
+--   nameplate_added(id: integer): An actor's nameplate became visible in the last rendered frame. Needs ui.native.
+--   nameplate_removed(id: integer): An actor's nameplate stopped being visible. The actor may still be in the world. Needs ui.native.
 --   hp_change(hp: integer, previous: integer): Our HP changed.
 --   mp_change(mp: integer, previous: integer): Our MP changed.
 --   tp_change(tp: integer, previous: integer): Our TP changed.

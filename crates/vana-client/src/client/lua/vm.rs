@@ -106,6 +106,8 @@ pub(super) struct Vm {
 
 #[derive(Default)]
 pub(super) struct ModState {
+    /// Actor ids in the last nameplate visibility update delivered to this mod, sorted by id.
+    pub nameplate_ids: Vec<u32>,
     /// Frames this mod has run (sleepers wake in a later frame than they slept).
     pub frame_no: u64,
     /// Suspended for its errors (the Vm's flag, seen by other mods' calls).

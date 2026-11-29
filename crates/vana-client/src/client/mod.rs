@@ -2470,7 +2470,6 @@ fn name_plates(
     // Reserve enough room for either target cursor so switching interfaces keeps the plate in the same place.
     let marker_clearance = (target_marker && eye.is_some())
         .then(|| (modern::POINTER_CLEARANCE * scale).max(-gu.sprite_lib_top(TARGET_CURSOR)));
-    let range_sq = style.range * style.range;
     let mut health_plates = Vec::new();
     hidden.extend(looks.iter().filter(|(_, l)| l.hidden).map(|(id, _)| *id));
     // Retail draws plates into the scene target before the op 0x0f multiply (FUN_10010d20, MODLOG "Name plates under
@@ -2518,41 +2517,43 @@ fn name_plates(
         if let Some((point, (x, y, scale, z))) = plate_point(world, *id).and_then(|p| project(p).map(|at| (p, at))) {
             let look = looks.get(id);
             let look_name = look.and_then(|l| l.name.as_deref());
-            if let Some(distance_sq) = eye
-                .filter(|_| !e.target_off)
-                .map(|_| e.pos.distance_squared(world.pos))
-                .filter(|&distance_sq| distance_sq <= range_sq)
-            {
-                let category = nameplates::category(world, *id, e);
+            if eye.is_some() && !e.target_off {
                 let actor = custom.actor(*id);
-                let enabled = actor.latest(|a| a.enabled).unwrap_or_else(|| mode.includes(category));
-                if enabled {
-                    let selected = world.target == Some(*id);
-                    let marker =
-                        if selected { marker_clearance.zip(target_point(world, *id, sw, sh, view_proj)) } else { None };
-                    let anchor = marker
-                        .map_or([x, y], |(_, (tx, ty))| [tx, ty - if world.prompt.is_some() { 10.0 } else { 0.0 }]);
-                    let style = actor.style(style);
-                    health_plates.push(nameplates::Plate {
-                        id: *id,
-                        name: actor
-                            .latest(|a| a.text.as_deref())
-                            .or(look_name)
-                            .map_or_else(|| colon_space(monstrosity::name(e)), std::borrow::Cow::Borrowed),
-                        anchor,
-                        point,
-                        depth: z,
-                        distance: distance_sq.sqrt(),
-                        selected,
-                        marker_clearance: marker.map(|(clearance, _)| clearance),
-                        health: nameplates::health(world, *id, e),
-                        colour: actor
-                            .latest(|a| a.health_colour)
-                            .unwrap_or_else(|| style.health_colour(category, nameplates::claimed_by_others(world, e))),
-                        style,
-                        overrides: actor,
-                    });
-                    continue;
+                let style = actor.style(style);
+                let distance_sq = e.pos.distance_squared(world.pos);
+                if distance_sq <= style.range * style.range {
+                    let category = nameplates::category(world, *id, e);
+                    let enabled = actor.latest(|a| a.enabled).unwrap_or_else(|| mode.includes(category));
+                    if enabled {
+                        let selected = world.target == Some(*id);
+                        let marker = if selected {
+                            marker_clearance.zip(target_point(world, *id, sw, sh, view_proj))
+                        } else {
+                            None
+                        };
+                        let anchor = marker
+                            .map_or([x, y], |(_, (tx, ty))| [tx, ty - if world.prompt.is_some() { 10.0 } else { 0.0 }]);
+                        health_plates.push(nameplates::Plate {
+                            id: *id,
+                            name: actor
+                                .latest(|a| a.text.as_deref())
+                                .or(look_name)
+                                .map_or_else(|| colon_space(monstrosity::name(e)), std::borrow::Cow::Borrowed),
+                            anchor,
+                            point,
+                            depth: z,
+                            distance: distance_sq.sqrt(),
+                            selected,
+                            marker_clearance: marker.map(|(clearance, _)| clearance),
+                            health: nameplates::health(world, *id, e),
+                            colour: actor.latest(|a| a.health_colour).unwrap_or_else(|| {
+                                style.health_colour(category, nameplates::claimed_by_others(world, e))
+                            }),
+                            style,
+                            overrides: actor,
+                        });
+                        continue;
+                    }
                 }
             }
             // A mod's name (render.look) as given; the game's gets the modern UI's colon space.
@@ -2621,7 +2622,7 @@ fn name_plates(
         }
     }
     gu.depth(None);
-    nameplates::paint(gu, &mut health_plates, [sw, sh], scale, m, |point| {
+    nameplates::paint(gu, world, &mut health_plates, [sw, sh], scale, m, |point| {
         eye.zip(world.ground.as_ref())
             .is_some_and(|(eye, ground)| ground.raycast(eye, point).is_some_and(|hit| hit + 0.05 < eye.distance(point)))
     })
@@ -22805,8 +22806,8 @@ mod tests {
         assert_eq!(style.health_colour(Category::Fightable, true), [121, 121, 121, 255]);
         assert_eq!(style.health_colour(Category::Fightable, false), style.fightable_colour);
 
-        let a = Hit { id: 1, rect: [100.0, 100.0, 120.0, 28.0], depth: 0.6 };
-        let b = Hit { id: 2, rect: [80.0, 68.0, 120.0, 30.0], depth: 0.7 };
+        let a = Hit { id: 1, rect: [100.0, 100.0, 120.0, 28.0], depth: 0.6, ..Hit::default() };
+        let b = Hit { id: 2, rect: [80.0, 68.0, 120.0, 30.0], depth: 0.7, ..Hit::default() };
         let gap = 2.0;
         let rect = stack([90.0, 102.0, 110.0, 26.5], &[a, b], gap);
         assert_eq!(rect, [90.0, 39.5, 110.0, 26.5]);

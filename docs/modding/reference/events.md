@@ -119,7 +119,7 @@ Some things hold for all of them:
 | [Crafting](#crafting) | [`synth_amount`](#synth_amount), [`synth_result`](#synth_result) |
 | [Items](#items) | [`item_add`](#item_add), [`item_remove`](#item_remove), [`item_change`](#item_change) |
 | [World](#world) | [`zone_change`](#zone_change), [`zone_text`](#zone_text), [`time_change`](#time_change), [`day_change`](#day_change), [`moon_change`](#moon_change), [`weather_change`](#weather_change) |
-| [Input and UI](#input-and-ui) | [`focus_change`](#focus_change), [`settings_changed`](#settings_changed) |
+| [Input and UI](#input-and-ui) | [`focus_change`](#focus_change), [`settings_changed`](#settings_changed), [`nameplate_added`](#nameplate_added), [`nameplate_removed`](#nameplate_removed) |
 | [Network](#network) | [`ipc_message`](#ipc_message), [events from other mods](#events-from-other-mods) |
 
 ## Lifecycle
@@ -781,6 +781,17 @@ end)
 ```
 
 ## Input and UI
+
+## `nameplate_added`
+
+The actor's nameplate entered the rendered set. A newly listening addon receives additions for the plates that are
+already visible. The argument is the actor's server `id`. Use [`ui.nameplates.get(id)`](ui.nameplates.md#uinameplatesget)
+to read its geometry and actor data. Requires `ui.native`.
+
+## `nameplate_removed`
+
+The actor's nameplate left the rendered set. For example, it moved out of range or behind a wall.
+The argument is the actor's server `id`. Requires `ui.native`.
 
 ## `focus_change`
 

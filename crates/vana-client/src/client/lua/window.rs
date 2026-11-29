@@ -2482,7 +2482,15 @@ fn button_w(gu: &GameUi, items: &[String]) -> f32 {
 
 /// An icon at (x, y), `s` square.
 /// `colour` multiplies its colours (white: as drawn; its alpha fades it).
-pub(super) fn icon(gu: &mut GameUi, w: Option<&super::World>, i: Icon, x: f32, y: f32, s: f32, colour: [u8; 4]) {
+pub(in crate::client) fn icon(
+    gu: &mut GameUi,
+    w: Option<&super::World>,
+    i: Icon,
+    x: f32,
+    y: f32,
+    s: f32,
+    colour: [u8; 4],
+) {
     let mul = colour.map(|c| f32::from(c) / 255.0);
     match i {
         Icon::Item(id) => {

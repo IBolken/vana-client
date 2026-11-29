@@ -36,30 +36,42 @@ Omitted fields inherit another addon's override or the default.
 | `friendly_colour`, `fightable_colour`, `other_colour`, `claimed_colour` | Vana palette | Health fill by relation. A mob claimed outside your alliance uses the claimed color. |
 | `name_colour`, `background`, `border`, `selected_border` | Vana palette | Text, bar background and borders. Colors are `{r, g, b, a?}` in 0–255. |
 
+## `ui.nameplates.mode`
+
+Returns the effective mode across all addons. The result is `off`, `friendly`, `fightable`, or `all`.
+
 ## `ui.nameplates.actor`
 
 Replace your addon's per-actor override by server ID. Pass `nil` as the second argument to release it. An addon
 may set `enabled` to override category eligibility while an effective mode is enabled. `false` restores the actor's
-regular overhead name. Other optional fields are `text`, `health_colour`, `name_colour`, `border`, `selected_border`,
-`width`, `opacity`, `show_name`, and `show_health`.
-Each field uses the latest explicit value. Widgets from different addons are combined in order of application.
+regular overhead name. An override accepts all layout and style fields from `configure` plus `text` and
+`health_colour`. Set the mode through `configure`. Actor fields take precedence over the global style.
+Each field uses the latest explicit actor value. Widgets from different addons are combined in order of application.
 Overrides expire when the actor despawns or the player changes zones.
 
 ```lua
 ui.nameplates.actor(actor_id, {
     widgets = {
-        { type = "bar", x = 0, y = 56, w = 120, h = 12, duration = 2.5, text = "Cure",
+        { type = "bar", anchor = "bottom", x = -60, y = 2, w = 120, h = 12, duration = 2.5, text = "Cure",
           colour = {233, 175, 69} },
-        { type = "status", x = 0, y = -20, w = 18, h = 18, id = status_id },
+        { type = "status", x = 0, y = -20, w = 18, h = 18, id = status_id, duration = known_duration },
     },
 })
 ```
 
-Each addon may attach up to 32 widgets per actor. They draw relative to the top left of the base plate in UI units. All accept `x`, `y`,
-`w`, `h` and `colour`. `text` draws `text`, `rect` draws a solid rectangle, and `status` draws the
-status icon for `id`. `bar` draws a fill at `value` (0–1) and optional `text`. A bar with a positive
-`duration` fills over that many seconds and then disappears. Pass `elapsed` in seconds to resume an in-progress
-cast when replacing the widget list. The renderer includes visible widgets in overlap and marker clearance.
+Each addon may attach up to 32 widgets per actor. All accept `x`, `y`, `w`, `h`, and `colour`. The offsets
+place the widget's top left relative to its `anchor` on the base plate. The anchors are `top_left` (default), `top`,
+`top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, and `bottom_right`.
+
+- `text` draws `text`. `rect` draws a solid rectangle. `status` draws the status icon for `id`.
+- `icon` centers a game icon in the rectangle. Its `kind` is `item` (default), `status`, `spell`, or `ability`.
+  Pass the icon's game `id`.
+- `bar` draws a fill at `value` (0–1) and optional `text`. A timed bar uses the elapsed fraction as its fill.
+  Set `reverse = true` to invert the fill and make a timed bar drain.
+
+Give any widget a positive `duration` in seconds to hide it on expiry. `elapsed` resumes a timer when replacing
+the widget list. When the effect duration is unknown, omit `duration` and remove the widget when the effect ends.
+Visible widgets take part in stacking and target-marker clearance.
 
 Use actor data from `game.entity(id)` and observations from the documented game events to decide what to attach.
 The renderer handles movement and timed fills between updates. Available HP, cast information, and status effects
@@ -75,6 +87,11 @@ Returns the actor's server ID under the pointer. It uses the same hit test as cl
 target alone. Returns `nil` when the pointer is outside the world, a window or HUD panel blocks it, or no clickable
 plate is under it. This lookup can run in a keybind callback without a mouse click.
 
+## `ui.nameplates.get`
+
+`ui.nameplates.get(id)` returns the same entry as [`visible`](#uinameplatesvisible) for one actor server ID.
+It returns `nil` when the actor's plate is unavailable.
+
 ## `ui.nameplates.visible`
 
 ```lua
@@ -83,9 +100,22 @@ for _, plate in ipairs(ui.nameplates.visible()) do
 end
 ```
 
-Returns the plates placed in the last rendered frame, each with an actor server `id` and `x`, `y`, `w`, `h` in
-window pixels. Bounds include attachments and can extend past the window edge. The selected plate comes first
-when present, followed by nearer plates. The list is empty when no plates are displayed or game state is unavailable.
+Returns the plates placed in the last rendered frame. The selected plate comes first when present, followed by
+nearer plates. The list is empty when no plates are displayed or game state is unavailable.
+
+| Fields | Meaning |
+| --- | --- |
+| `id` | Actor server ID. |
+| `x`, `y`, `w`, `h` | Drawn bounds including widgets, in window pixels. Bounds can extend past the window edge. |
+| `base_x`, `base_y`, `base_w`, `base_h` | Bounds of the base plate, excluding widgets, in window pixels. |
+| `anchor_x`, `anchor_y` | Projected actor or target marker anchor in window pixels. |
+| `category`, `selected`, `claimed_by_others` | Current actor relation (`friendly`, `fightable`, or `other`), selection, and claim. |
+| `hpp`, `distance` | Current HP percent when known and distance in yalms. |
+
+## Visibility events
+
+Use [`nameplate_added`](events.md#nameplate_added) and [`nameplate_removed`](events.md#nameplate_removed)
+to attach and clear widgets as plates enter and leave view.
 
 ## `ui.nameplates.reset`
 

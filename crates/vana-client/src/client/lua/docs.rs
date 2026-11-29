@@ -550,8 +550,15 @@ pub const FUNCS: &[Func] = &[
     },
     Func {
         ns: "ui.nameplates",
+        name: "mode",
+        doc: "Returns the effective nameplate mode, including overrides from other mods. Needs ui.native.",
+        params: &[],
+        ret: "'off'|'friendly'|'fightable'|'all'",
+    },
+    Func {
+        ns: "ui.nameplates",
         name: "actor",
-        doc: "Sets this mod's retained style and widgets on one actor's nameplate. Style fields use their latest explicit override and widgets from different mods are combined. Fields include enabled, text, health_colour, name_colour, border, selected_border, opacity, width, show_name, show_health and widgets (text, rect, status or bar). nil releases this mod's override. Needs ui.native.",
+        doc: "Sets this mod's retained style and widgets on one actor's nameplate. Accepts the configure style fields plus enabled, text, health_colour and widgets. Widgets from different mods are combined. Widget types are text, rect, status, icon and bar. Widgets can be anchored and timed. nil releases this mod's override. Needs ui.native.",
         params: &[("id", "integer", "actor's server id"), ("spec", "table?", "override and widget list")],
         ret: "",
     },
@@ -564,10 +571,17 @@ pub const FUNCS: &[Func] = &[
     },
     Func {
         ns: "ui.nameplates",
+        name: "get",
+        doc: "Returns the same entry as visible for one actor, or nil if its plate was not visible. Needs ui.native.",
+        params: &[("id", "integer", "actor's server id")],
+        ret: "table?",
+    },
+    Func {
+        ns: "ui.nameplates",
         name: "visible",
-        doc: "Nameplates placed in the last rendered frame, with server ids and bounds in window pixels. The selected plate and nearer plates come first. Empty with no plates. Needs ui.native.",
+        doc: "Nameplates placed in the last rendered frame, with server ids, bounds (including and excluding widgets), anchor coordinates and current actor data. Geometry is in window pixels. Actor fields include category, distance, hpp when known, selected and claimed_by_others. The selected plate and nearer plates come first. Needs ui.native.",
         params: &[],
-        ret: "{id: integer, x: number, y: number, w: number, h: number}[]",
+        ret: "{id: integer, x: number, y: number, w: number, h: number, base_x: number, base_y: number, base_w: number, base_h: number, anchor_x: number, anchor_y: number, category: string, distance: number, hpp: integer?, selected: boolean, claimed_by_others: boolean}[]",
     },
     Func {
         ns: "ui.nameplates",
@@ -2304,6 +2318,16 @@ pub const EVENTS: &[Event] = &[
         name: "frame",
         doc: "Every frame (prefer timers and events: this one costs time every frame).",
         args: &[("dt", "number")],
+    },
+    Event {
+        name: "nameplate_added",
+        doc: "An actor's nameplate became visible in the last rendered frame. Needs ui.native.",
+        args: &[("id", "integer")],
+    },
+    Event {
+        name: "nameplate_removed",
+        doc: "An actor's nameplate stopped being visible. The actor may still be in the world. Needs ui.native.",
+        args: &[("id", "integer")],
     },
     Event { name: "hp_change", doc: "Our HP changed.", args: &[("hp", "integer"), ("previous", "integer")] },
     Event { name: "mp_change", doc: "Our MP changed.", args: &[("mp", "integer"), ("previous", "integer")] },

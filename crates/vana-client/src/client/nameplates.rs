@@ -1,4 +1,4 @@
-//! Modern actor plates. Their geometry comes from the rendered actor, and the client owns layout and picking.
+//! Actor plates for Lua mods. The client owns their layout and picking in both interfaces.
 
 use super::game_ui::{GameUi, HudFace};
 use crate::render::mtext;
@@ -15,6 +15,15 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Friendly => "friendly",
+            Self::Fightable => "fightable",
+            Self::All => "all",
+        }
+    }
+
     pub(super) fn includes(self, category: Category) -> bool {
         match self {
             Self::Off => false,
@@ -40,6 +49,16 @@ pub(super) enum Category {
     Friendly,
     Fightable,
     Other,
+}
+
+impl Category {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Friendly => "friendly",
+            Self::Fightable => "fightable",
+            Self::Other => "other",
+        }
+    }
 }
 
 pub(super) fn category(w: &super::World, id: u32, e: &super::Entity) -> Category {
@@ -73,11 +92,14 @@ pub(super) fn health(w: &super::World, id: u32, e: &super::Entity) -> Option<u8>
 }
 
 /// A plate's drawn bounds in UI units, with the depth of its actor anchor for picking.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Hit {
     pub id: u32,
     pub rect: [f32; 4],
     pub depth: f32,
+    /// The name, bar and distance layout without Lua widgets.
+    pub base: [f32; 4],
+    pub anchor: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,50 +200,51 @@ pub(crate) struct Override {
     pub enabled: Option<bool>,
     pub text: Option<String>,
     pub health_colour: Option<[u8; 4]>,
-    pub name_colour: Option<[u8; 4]>,
-    pub border: Option<[u8; 4]>,
-    pub selected_border: Option<[u8; 4]>,
-    pub opacity: Option<f32>,
-    pub width: Option<f32>,
-    pub show_name: Option<bool>,
-    pub show_health: Option<bool>,
+    pub style: StyleOverride,
     pub widgets: Vec<Widget>,
 }
 
 pub(crate) struct Widget {
-    /// Position from the base plate's top left, in Modern UI units.
+    /// Offset from the widget's point on the base plate and size, in shared UI units.
     pub rect: [f32; 4],
+    /// Position on the base plate, from 0 (top/left) to 1 (bottom/right).
+    pub anchor: [f32; 2],
     pub colour: [u8; 4],
+    pub timer: Option<WidgetTimer>,
     pub content: Content,
+}
+
+impl Widget {
+    fn bounds(&self, base: [f32; 4], scale: f32) -> [f32; 4] {
+        let [x, y, w, h] = base;
+        let [dx, dy, width, height] = self.rect.map(|value| value * scale);
+        [x + w * self.anchor[0] + dx, y + h * self.anchor[1] + dy, width, height]
+    }
+
+    fn visible(&self, now: Instant) -> bool {
+        self.timer.as_ref().is_none_or(|timer| timer.fraction(now).is_some())
+            && !matches!(&self.content, Content::Text(text) if text.is_empty())
+    }
 }
 
 pub(crate) enum Content {
     Text(String),
-    Bar { value: f32, label: String, timer: Option<BarTimer> },
+    Bar { value: f32, label: String, reverse: bool },
     Status(u16),
+    Icon(super::lua::window::Icon),
     Rect,
 }
 
-pub(crate) struct BarTimer {
+pub(crate) struct WidgetTimer {
     pub started: Instant,
     pub duration: Duration,
     pub elapsed: Duration,
 }
 
-impl BarTimer {
+impl WidgetTimer {
     fn fraction(&self, now: Instant) -> Option<f32> {
         let elapsed = self.elapsed + now.saturating_duration_since(self.started);
         (elapsed < self.duration).then(|| elapsed.as_secs_f32() / self.duration.as_secs_f32())
-    }
-}
-
-impl Content {
-    fn visible(&self, now: Instant) -> bool {
-        match self {
-            Self::Bar { timer: Some(timer), .. } => timer.fraction(now).is_some(),
-            Self::Text(text) => !text.is_empty(),
-            _ => true,
-        }
     }
 }
 
@@ -292,13 +315,9 @@ impl<'a> ActorOverrides<'a> {
     }
 
     pub(super) fn style(self, mut style: Style) -> Style {
-        style.name_colour = self.latest(|a| a.name_colour).unwrap_or(style.name_colour);
-        style.border = self.latest(|a| a.border).unwrap_or(style.border);
-        style.selected_border = self.latest(|a| a.selected_border).unwrap_or(style.selected_border);
-        style.opacity = self.latest(|a| a.opacity).unwrap_or(style.opacity);
-        style.width = self.latest(|a| a.width).unwrap_or(style.width);
-        style.show_name = self.latest(|a| a.show_name).unwrap_or(style.show_name);
-        style.show_health = self.latest(|a| a.show_health).unwrap_or(style.show_health);
+        for (_, value) in self.0 {
+            value.style.apply(&mut style);
+        }
         style
     }
 
@@ -373,6 +392,7 @@ struct Layout {
     x: f32,
     y: f32,
     width: f32,
+    height: f32,
     name_h: f32,
     bar_y: f32,
     bar_h: f32,
@@ -409,17 +429,18 @@ impl Layout {
         let x = p.anchor[0] + s.offset_x * scale - width * 0.5;
         let top = bottom - h;
         let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (x, top, x + width, bottom);
-        for widget in p.overrides.widgets().filter(|widget| widget.content.visible(now)) {
-            let [wx, wy, w, h] = widget.rect.map(|v| v * scale);
-            lo_x = lo_x.min(x + wx);
-            lo_y = lo_y.min(top + wy);
-            hi_x = hi_x.max(x + wx + w);
-            hi_y = hi_y.max(top + wy + h);
+        for widget in p.overrides.widgets().filter(|widget| widget.visible(now)) {
+            let [wx, wy, ww, wh] = widget.bounds([x, top, width, h], scale);
+            lo_x = lo_x.min(wx);
+            lo_y = lo_y.min(wy);
+            hi_x = hi_x.max(wx + ww);
+            hi_y = hi_y.max(wy + wh);
         }
         let mut layout = Self {
             x,
             y: top,
             width,
+            height: h,
             name_h,
             bar_y,
             bar_h,
@@ -440,10 +461,15 @@ impl Layout {
         self.y += dy;
         self.bounds[1] += dy;
     }
+
+    fn base(&self) -> [f32; 4] {
+        [self.x, self.y, self.width, self.height]
+    }
 }
 
 pub(super) fn paint(
     gu: &mut GameUi,
+    world: &super::World,
     plates: &mut [Plate<'_>],
     viewport: [f32; 2],
     scale: f32,
@@ -471,11 +497,12 @@ pub(super) fn paint(
         if !intersects_viewport(layout.bounds, viewport) {
             continue;
         }
-        hits.push(Hit { id: p.id, rect: layout.bounds, depth: p.depth });
+        hits.push(Hit { id: p.id, rect: layout.bounds, depth: p.depth, base: layout.base(), anchor: p.anchor });
         placed.push((p, layout));
     }
     // When stacking is off, the selected or closest plate is both in front and the first pick.
     for (p, layout) in placed.into_iter().rev() {
+        let base = layout.base();
         let Layout { x, y, width: w, name_h, bar_y, bar_h, name_em, distance_em, distance, em, .. } = layout;
         let s = p.style;
         let wash = |c: [u8; 4]| {
@@ -520,9 +547,8 @@ pub(super) fn paint(
         if let Some(distance) = distance {
             text(gu, &distance, y + bar_y + bar_h, distance_em);
         }
-        for widget in p.overrides.widgets().filter(|widget| widget.content.visible(now)) {
-            let [wx, wy, w, h] = widget.rect.map(|v| v * scale);
-            let (x, y) = (x + wx, y + wy);
+        for widget in p.overrides.widgets().filter(|widget| widget.visible(now)) {
+            let [x, y, w, h] = widget.bounds(base, scale);
             let tint = wash(widget.colour);
             match &widget.content {
                 Content::Rect => gu.rect(x, y, w, h, tint),
@@ -531,13 +557,26 @@ pub(super) fn paint(
                         gu.image_rect(&key, x, y, w, h, tint);
                     }
                 }
+                Content::Icon(icon) => {
+                    let size = w.min(h);
+                    super::lua::window::icon(
+                        gu,
+                        Some(world),
+                        *icon,
+                        x + (w - size) * 0.5,
+                        y + (h - size) * 0.5,
+                        size,
+                        tint.map(|v| (v * 255.0).round() as u8),
+                    );
+                }
                 Content::Text(label) => {
                     let [r, g, b, a] = tint.map(|v| (v * 128.0).round() as u8);
                     let size = (h / 20.0).min(em).min(w / gu.width_in(label, face).max(1.0));
                     gu.text_in(label, x, y, [b, g, r, a], size, face);
                 }
-                Content::Bar { value, label, timer } => {
-                    let value = timer.as_ref().map_or(*value, |timer| timer.fraction(now).unwrap_or(1.0));
+                Content::Bar { value, label, reverse } => {
+                    let value = widget.timer.as_ref().map_or(*value, |timer| timer.fraction(now).unwrap_or(1.0));
+                    let value = if *reverse { 1.0 - value } else { value };
                     gu.rect(x, y, w, h, wash(s.background));
                     if value > 0.0 {
                         gu.rect(x, y, w * value, h, tint);
@@ -631,7 +670,7 @@ mod tests {
     fn timed_attachments_resume_and_clear_the_target_marker() {
         let now = Instant::now();
         let second = Duration::from_secs(1);
-        let timer = BarTimer { started: now, duration: second * 3, elapsed: second };
+        let timer = WidgetTimer { started: now, duration: second * 3, elapsed: second };
         assert_eq!(timer.fraction(now), Some(1.0 / 3.0));
         assert_eq!(timer.fraction(now + second), Some(2.0 / 3.0));
         assert_eq!(timer.fraction(now + second * 2), None);
@@ -643,8 +682,10 @@ mod tests {
             Some(Override {
                 widgets: vec![Widget {
                     rect: [0.0, 40.0, 130.0, 12.0],
+                    anchor: [0.0, 1.0],
                     colour: [255; 4],
-                    content: Content::Bar { value: 1.0, label: "Cast".into(), timer: Some(timer) },
+                    timer: Some(timer),
+                    content: Content::Bar { value: 1.0, label: "Cast".into(), reverse: false },
                 }],
                 ..Default::default()
             }),
