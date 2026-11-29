@@ -2437,13 +2437,15 @@ fn self_plate(world: &World) -> plate::Plate {
     }
 }
 
+const TARGET_CURSOR: &str = "anc     anc_l";
+
 fn name_plates(
     gu: &mut GameUi,
     world: &World,
     sw: f32,
     sh: f32,
     view_proj: glam::Mat4,
-    marker_clearance: Option<f32>,
+    target_marker: bool,
 ) -> Vec<nameplates::Hit> {
     let project = |p: Vec3| -> Option<(f32, f32, [f32; 2], f32)> {
         let clip = view_proj * p.extend(1.0);
@@ -2464,6 +2466,10 @@ fn name_plates(
     let custom = world.lua.nameplates();
     let (mode, style) = custom.config();
     let eye = (mode != nameplates::Mode::Off).then(|| App::camera(world).eye);
+    let scale = gu.modern_scale.max(0.1);
+    // Reserve enough room for either target cursor so switching interfaces keeps the plate in the same place.
+    let marker_clearance = (target_marker && eye.is_some())
+        .then(|| (modern::POINTER_CLEARANCE * scale).max(-gu.sprite_lib_top(TARGET_CURSOR)));
     let range_sq = style.range * style.range;
     let mut health_plates = Vec::new();
     hidden.extend(looks.iter().filter(|(_, l)| l.hidden).map(|(id, _)| *id));
@@ -2511,12 +2517,7 @@ fn name_plates(
     }) {
         if let Some((point, (x, y, scale, z))) = plate_point(world, *id).and_then(|p| project(p).map(|at| (p, at))) {
             let look = looks.get(id);
-            // A mod's name (render.look) as given; the game's gets the modern UI's colon space.
-            let name = match look.and_then(|l| l.name.as_deref()) {
-                Some(n) => n.into(),
-                None if world.modern => colon_space(monstrosity::name(e)),
-                None => monstrosity::name(e).into(),
-            };
+            let look_name = look.and_then(|l| l.name.as_deref());
             if let Some(distance_sq) = eye
                 .filter(|_| !e.target_off)
                 .map(|_| e.pos.distance_squared(world.pos))
@@ -2534,7 +2535,10 @@ fn name_plates(
                     let style = actor.style(style);
                     health_plates.push(nameplates::Plate {
                         id: *id,
-                        name: actor.latest(|a| a.text.as_deref()).map_or(name, std::borrow::Cow::Borrowed),
+                        name: actor
+                            .latest(|a| a.text.as_deref())
+                            .or(look_name)
+                            .map_or_else(|| colon_space(monstrosity::name(e)), std::borrow::Cow::Borrowed),
                         anchor,
                         point,
                         depth: z,
@@ -2551,6 +2555,12 @@ fn name_plates(
                     continue;
                 }
             }
+            // A mod's name (render.look) as given; the game's gets the modern UI's colon space.
+            let name = match look_name {
+                Some(n) => n.into(),
+                None if world.modern => colon_space(monstrosity::name(e)),
+                None => monstrosity::name(e).into(),
+            };
             // FUN_100819d0: the target's plate alpha pulses, a * (sin(ticks * 16 deg) * 32 + 96) / 128.
             let pulse = if world.target == Some(*id) {
                 let t = world.started.elapsed().as_secs_f32() * 60.0;
@@ -2611,7 +2621,6 @@ fn name_plates(
         }
     }
     gu.depth(None);
-    let scale = if world.modern { gu.modern_scale.max(0.1) } else { 1.0 };
     nameplates::paint(gu, &mut health_plates, [sw, sh], scale, m, |point| {
         eye.zip(world.ground.as_ref())
             .is_some_and(|(eye, ground)| ground.raycast(eye, point).is_some_and(|hit| hit + 0.05 < eye.distance(point)))
@@ -4401,14 +4410,8 @@ fn world_hud(
     }
     gu.clear();
     gu.modern_skin(world.modern);
-    let target_cursor = "anc     anc_l";
-    let target_frame =
-        (world.target_since.elapsed().as_secs_f32() * 60.0 / 4.0) as usize % gu.lib_len(target_cursor).max(1);
     if !world.lua.hides("plates") {
-        let marker_clearance = (target_up || world.prompt.is_some()).then(|| {
-            if world.modern { modern::POINTER_CLEARANCE } else { -gu.sprite_top(target_cursor, target_frame).min(0.0) }
-        });
-        world.nameplate_hits = name_plates(gu, world, sw, sh, view_proj, marker_clearance);
+        world.nameplate_hits = name_plates(gu, world, sw, sh, view_proj, target_up || world.prompt.is_some());
     }
     // FUN_101630e0, first in the UI pass: over the plates (the scene's), under every window.
     credits::draw(gu, world, sw, sh);
@@ -4486,6 +4489,8 @@ fn world_hud(
     // In a prompt (FUN_101501a0 with +0xc4 set) the saved target keeps it and the pick gets a second one 10 px up,
     // tinted by range (FUN_10150610), and flashes (+0x88 |= 0x600) unless red.
     // The modern layer draws the pack's pointers where these go.
+    let target_frame =
+        (world.target_since.elapsed().as_secs_f32() * 60.0 / 4.0) as usize % gu.lib_len(TARGET_CURSOR).max(1);
     let mut pointers = Vec::new();
     if let Some(p) = world.prompt.as_ref() {
         if let Some((x, y)) = p.saved.and_then(|t| target_point(world, t, sw, sh, view_proj)) {
@@ -4514,7 +4519,7 @@ fn world_hud(
         if world.modern {
             world.modern_pointers.push((x / sw.max(1.0), y / sh.max(1.0), kind, tint));
         } else {
-            gu.sprite(target_cursor, target_frame, x.round(), y.round(), tint);
+            gu.sprite(TARGET_CURSOR, target_frame, x.round(), y.round(), tint);
         }
     }
     if let (Some(_), true, None) = (world.target, target_up, world.prompt.as_ref())
@@ -5547,7 +5552,7 @@ fn world_hud(
     if event::cinema(world) {
         gu.clear();
         if !world.lua.hides("plates") {
-            name_plates(gu, world, sw, sh, view_proj, None);
+            name_plates(gu, world, sw, sh, view_proj, false);
         }
         world.nameplate_hits.clear();
         // The credits roll is drawn before the windows (FUN_1015f6a0), so cinema mode keeps it.
@@ -17815,7 +17820,9 @@ impl App {
                 voicechat::tick(world);
                 if let Some(gu) = self.game_ui.as_mut() {
                     self.ui_drawn = true;
-                    gu.modern_scale = ctx.pixels_per_point() * self.ui_k.1;
+                    gu.modern_scale = modern::interface_zoom(window[1] as f32, self.cfg.modern_scale)
+                        * ctx.native_pixels_per_point().unwrap_or(1.0)
+                        * self.ui_k.1;
                     gu.set_style(world.game.get(0x12) as usize);
                     window_closes(world, &input.events);
                     world.hud_blockers = world_hud(

@@ -871,7 +871,7 @@ pub fn shot(width: u32, height: u32, scale: u32, backdrop: Option<&Path>, out: &
     if let Some((r, s)) = &opts.font {
         super::theme::install_fonts_with(&ctx, Some((std::fs::read(r)?, std::fs::read(s)?)));
     }
-    let zoom = m.theme.zoom(height as f32, scale);
+    let zoom = super::interface_zoom(height as f32, scale);
     ctx.set_zoom_factor(zoom);
     let bg = backdrop.map(load_png).transpose()?.map(|(size, rgba)| {
         ctx.load_texture(

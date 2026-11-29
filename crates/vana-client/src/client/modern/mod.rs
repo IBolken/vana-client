@@ -285,7 +285,7 @@ impl Modern {
         window: [u32; 2],
         cfg: &mut crate::config::Config,
     ) -> bool {
-        let zoom = self.theme.zoom(window[1] as f32, cfg.modern_scale);
+        let zoom = interface_zoom(window[1] as f32, cfg.modern_scale);
         if (zoom - self.zoom).abs() > 0.001 {
             ctx.set_zoom_factor(zoom);
             self.zoom = zoom;
@@ -501,6 +501,11 @@ impl Modern {
     pub fn chat_rect(&self) -> Option<(Rect, bool)> {
         self.chat_edge.get()
     }
+}
+
+/// UI zoom at the given window height and interface scale. egui multiplies in the monitor's scale.
+pub(super) fn interface_zoom(height_px: f32, scale: u32) -> f32 {
+    (height_px / 1080.0 * scale as f32 / 100.0).clamp(0.4, 3.0)
 }
 
 /// The target cursors in the pack's arrows, under the panels: gold over the target (dimmed on a prompt's saved

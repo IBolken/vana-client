@@ -2,6 +2,7 @@
 
 In both Classic and Modern, Vana renders nameplates at the actor anchors used by overhead names and target markers. Visible
 plates replace the overhead names for the actors they cover. Players can select an actor by clicking its plate.
+Both interfaces use the same scale and reserve enough space at the target anchor to clear either interface's cursor.
 Vana owns placement, stacking, depth testing and hit testing. Lua can update appearance and content when game data
 changes. Every function here requires the `ui.native` permission.
 
@@ -23,7 +24,7 @@ Omitted fields inherit another addon's override or the default.
 | Field | Default | Description |
 | --- | --- | --- |
 | `mode` | `off` | `off`, `friendly`, `fightable` or `all`. Friendly includes other players, friendly NPCs and trusts. Fightable includes neutral attackable monsters. |
-| `width`, `health_height` | 122, 21 | Bar dimensions in the active interface's UI units. |
+| `width`, `health_height` | 122, 21 | Bar dimensions in shared UI units. |
 | `text_scale`, `name_scale`, `distance_scale` | 0.85, 2.5, 0.8 | Overall text size and separate multipliers for the actor's name and distance. |
 | `name_offset_y` | -1 | The name's vertical offset from the row below it, in UI units. Positive values move the name toward the next row. |
 | `opacity` | 1 | Overall opacity, from 0 to 1. |

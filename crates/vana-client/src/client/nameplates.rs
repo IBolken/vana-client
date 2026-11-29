@@ -347,7 +347,7 @@ pub(super) struct Plate<'a> {
     pub depth: f32,
     pub distance: f32,
     pub selected: bool,
-    /// Distance from the target cursor's anchor to its top, in UI units.
+    /// Reserved space above the target cursor's anchor, in layout pixels.
     pub marker_clearance: Option<f32>,
     pub health: Option<u8>,
     pub colour: [u8; 4],
@@ -404,8 +404,8 @@ impl Layout {
         let distance_width = distance.as_ref().map_or(0.0, |text| measure(text) * distance_em);
         let bar_width = if bar_h > 0.0 { s.width * scale } else { 0.0 };
         let width = name_width.max(distance_width).max(bar_width);
-        let offset = p.marker_clearance.map_or(s.offset_y, |clearance| s.offset_y.min(0.0) - clearance);
-        let bottom = p.anchor[1] + (offset - 3.0) * scale;
+        let offset = if p.marker_clearance.is_some() { s.offset_y.min(0.0) } else { s.offset_y };
+        let bottom = p.anchor[1] + (offset - 3.0) * scale - p.marker_clearance.unwrap_or(0.0);
         let x = p.anchor[0] + s.offset_x * scale - width * 0.5;
         let top = bottom - h;
         let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (x, top, x + width, bottom);
@@ -663,12 +663,12 @@ mod tests {
             style: Style { offset_y: 20.0, ..Default::default() },
             overrides: mods.actor(42),
         };
-        for (clearance, scale) in [(12.0, 1.0), (super::super::modern::POINTER_CLEARANCE, 1.5)] {
+        for (clearance, scale) in [(12.0, 1.0), (48.0, 1.5)] {
             plate.marker_clearance = Some(clearance);
             let active = Layout::new(&plate, scale, |_| 40.0, now).unwrap();
             let expired = Layout::new(&plate, scale, |_| 40.0, now + second * 2).unwrap();
-            let marker_top = plate.anchor[1] - clearance * scale;
-            assert!(active.bounds[1] + active.bounds[3] < marker_top);
+            let marker_top = plate.anchor[1] - clearance;
+            assert!((marker_top - active.bounds[1] - active.bounds[3] - 3.0 * scale).abs() < 0.01);
             assert!(active.y < expired.y);
             assert!(active.bounds[2] > expired.bounds[2]);
         }
