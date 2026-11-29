@@ -245,7 +245,7 @@ hud = {}
 ui.native = {}
 --- The modern UI's look: its sprites, palette colours and window frames, replaced while the mod runs.
 ui.skin = {}
---- Styles, widgets and pointer lookup for the Modern nameplates the client draws on actors.
+--- Styles, widgets and pointer lookup for native nameplates in Classic and Modern.
 ui.nameplates = {}
 --- How entities and the camera draw, and post-process passes.
 render = {}
@@ -637,24 +637,24 @@ function ui.skin.list() end
 --- Gives back every sprite, colour and frame this mod changed.
 function ui.skin.reset() end
 
---- Sets the mod's Modern nameplate mode and style. An explicit mode (friendly, fightable or all) enables nameplates. The default mode is off. Style fields include width, health_height, text_scale, name_scale, distance_scale, name_offset_y, offsets, range, opacity, stack, gap, show_name, show_health, show_percent, show_distance and colours. Each field uses its latest explicit override. nil releases the mod's configuration. Needs ui.native.
----@param spec table? Modern nameplate mode and style
+--- Sets the mod's nameplate mode and style in Classic and Modern. An explicit mode (friendly, fightable or all) enables nameplates. The default mode is off. Style fields include width, health_height, text_scale, name_scale, distance_scale, name_offset_y, offsets, range, opacity, stack, gap, show_name, show_health, show_percent, show_distance and colours. Each field uses its latest explicit override. nil releases the mod's configuration. Needs ui.native.
+---@param spec table? Nameplate mode and style
 function ui.nameplates.configure(spec) end
 
---- Sets this mod's retained style and widgets on one actor's Modern nameplate. Style fields use their latest explicit override and widgets from different mods are combined. Fields include enabled, text, health_colour, name_colour, border, selected_border, opacity, width, show_name, show_health and widgets (text, rect, status or bar). nil releases this mod's override. Needs ui.native.
+--- Sets this mod's retained style and widgets on one actor's nameplate. Style fields use their latest explicit override and widgets from different mods are combined. Fields include enabled, text, health_colour, name_colour, border, selected_border, opacity, width, show_name, show_health and widgets (text, rect, status or bar). nil releases this mod's override. Needs ui.native.
 ---@param id integer actor's server id
 ---@param spec table? override and widget list
 function ui.nameplates.actor(id, spec) end
 
---- The server id of the actor whose visible, clickable Modern nameplate is under the pointer, or nil when none is available. Does not change the current target. Needs ui.native.
+--- The server id of the actor whose visible, clickable nameplate is under the pointer, or nil when none is available. Does not change the current target. Needs ui.native.
 ---@return integer?
 function ui.nameplates.hovered() end
 
---- Modern nameplates placed in the last rendered frame, with server ids and bounds in window pixels. The selected plate and nearer plates come first. Empty with no plates. Needs ui.native.
+--- Nameplates placed in the last rendered frame, with server ids and bounds in window pixels. The selected plate and nearer plates come first. Empty with no plates. Needs ui.native.
 ---@return {id: integer, x: number, y: number, w: number, h: number}[]
 function ui.nameplates.visible() end
 
---- Releases this mod's Modern nameplate configuration and all its actor overrides. Needs ui.native.
+--- Releases this mod's nameplate configuration and all its actor overrides. Needs ui.native.
 function ui.nameplates.reset() end
 
 --- A player-style look's parts drawn in place of the entity's while the mod is loaded: race (1..8), face, and the model ids of head, body, hands, legs, feet, main, sub, range (as game.entity().look gives them); parts left out stay the entity's. nil clears the mod's look for it; the newest mod's wins. game.entity() still gives the real look.

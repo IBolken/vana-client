@@ -1,4 +1,4 @@
-//! Lua changes retained by the native Modern nameplate renderer (ui.nameplates).
+//! Lua changes retained by the native nameplate renderer (ui.nameplates).
 
 use super::super::nameplates::{BarTimer, Content, Mode, Override, StyleOverride, Widget};
 use super::api::{mod_id, need, world};

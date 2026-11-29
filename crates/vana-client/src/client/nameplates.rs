@@ -347,7 +347,8 @@ pub(super) struct Plate<'a> {
     pub depth: f32,
     pub distance: f32,
     pub selected: bool,
-    pub marker: bool,
+    /// Distance from the target cursor's anchor to its top, in UI units.
+    pub marker_clearance: Option<f32>,
     pub health: Option<u8>,
     pub colour: [u8; 4],
     pub style: Style,
@@ -403,7 +404,7 @@ impl Layout {
         let distance_width = distance.as_ref().map_or(0.0, |text| measure(text) * distance_em);
         let bar_width = if bar_h > 0.0 { s.width * scale } else { 0.0 };
         let width = name_width.max(distance_width).max(bar_width);
-        let offset = if p.marker { s.offset_y.min(0.0) - super::modern::POINTER_CLEARANCE } else { s.offset_y };
+        let offset = p.marker_clearance.map_or(s.offset_y, |clearance| s.offset_y.min(0.0) - clearance);
         let bottom = p.anchor[1] + (offset - 3.0) * scale;
         let x = p.anchor[0] + s.offset_x * scale - width * 0.5;
         let top = bottom - h;
@@ -429,7 +430,7 @@ impl Layout {
             bounds: [lo_x, lo_y, hi_x - lo_x, hi_y - lo_y],
         };
         // A low attachment must clear the marker as well as the name and bar.
-        if p.marker {
+        if p.marker_clearance.is_some() {
             layout.shift((bottom - hi_y).min(0.0));
         }
         (layout.bounds[2] > 0.0 && layout.bounds[3] > 0.0).then_some(layout)
@@ -445,6 +446,7 @@ pub(super) fn paint(
     gu: &mut GameUi,
     plates: &mut [Plate<'_>],
     viewport: [f32; 2],
+    scale: f32,
     shade: [f32; 3],
     occluded: impl Fn(super::Vec3) -> bool,
 ) -> Vec<Hit> {
@@ -454,7 +456,6 @@ pub(super) fn paint(
     });
     let mut hits = Vec::with_capacity(plates.len());
     let mut placed = Vec::new();
-    let scale = gu.modern_scale.max(0.1);
     let face = Some(HudFace::Bold);
     let now = Instant::now();
     for p in plates {
@@ -597,7 +598,7 @@ mod tests {
             depth: 0.5,
             distance: 10.0,
             selected: false,
-            marker: false,
+            marker_clearance: None,
             health: None,
             colour: [255; 4],
             style: Style::default(),
@@ -648,7 +649,7 @@ mod tests {
                 ..Default::default()
             }),
         );
-        let plate = Plate {
+        let mut plate = Plate {
             id: 42,
             name: "Actor".into(),
             anchor: [100.0, 100.0],
@@ -656,17 +657,20 @@ mod tests {
             depth: 0.5,
             distance: 10.0,
             selected: true,
-            marker: true,
+            marker_clearance: None,
             health: None,
             colour: [255; 4],
             style: Style { offset_y: 20.0, ..Default::default() },
             overrides: mods.actor(42),
         };
-        let active = Layout::new(&plate, 1.0, |_| 40.0, now).unwrap();
-        let expired = Layout::new(&plate, 1.0, |_| 40.0, now + second * 2).unwrap();
-        let marker_top = plate.anchor[1] - super::super::modern::POINTER_CLEARANCE;
-        assert!(active.bounds[1] + active.bounds[3] < marker_top);
-        assert!(active.y < expired.y);
-        assert!(active.bounds[2] > expired.bounds[2]);
+        for (clearance, scale) in [(12.0, 1.0), (super::super::modern::POINTER_CLEARANCE, 1.5)] {
+            plate.marker_clearance = Some(clearance);
+            let active = Layout::new(&plate, scale, |_| 40.0, now).unwrap();
+            let expired = Layout::new(&plate, scale, |_| 40.0, now + second * 2).unwrap();
+            let marker_top = plate.anchor[1] - clearance * scale;
+            assert!(active.bounds[1] + active.bounds[3] < marker_top);
+            assert!(active.y < expired.y);
+            assert!(active.bounds[2] > expired.bounds[2]);
+        }
     }
 }

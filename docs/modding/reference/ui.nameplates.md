@@ -1,13 +1,12 @@
 # ui.nameplates
 
-The Modern client renders nameplates at the same actor anchors used by overhead names and target markers. Visible
+In both Classic and Modern, Vana renders nameplates at the actor anchors used by overhead names and target markers. Visible
 plates replace the overhead names for the actors they cover. Players can select an actor by clicking its plate.
 Vana owns placement, stacking, depth testing and hit testing. Lua can update appearance and content when game data
 changes. Every function here requires the `ui.native` permission.
 
 An addon enables nameplates by setting a mode through this API. Each field uses the most recent explicit override.
 Clearing an addon's configuration restores earlier overrides or the defaults. The default mode is `off`.
-Classic always uses overhead names.
 
 ## `ui.nameplates.configure`
 
@@ -24,9 +23,9 @@ Omitted fields inherit another addon's override or the default.
 | Field | Default | Description |
 | --- | --- | --- |
 | `mode` | `off` | `off`, `friendly`, `fightable` or `all`. Friendly includes other players, friendly NPCs and trusts. Fightable includes neutral attackable monsters. |
-| `width`, `health_height` | 122, 21 | Bar dimensions in Modern UI units. |
+| `width`, `health_height` | 122, 21 | Bar dimensions in the active interface's UI units. |
 | `text_scale`, `name_scale`, `distance_scale` | 0.85, 2.5, 0.8 | Overall text size and separate multipliers for the actor's name and distance. |
-| `name_offset_y` | -1 | The name's vertical offset from the row below it, in Modern UI units. Positive values move the name toward the next row. |
+| `name_offset_y` | -1 | The name's vertical offset from the row below it, in UI units. Positive values move the name toward the next row. |
 | `opacity` | 1 | Overall opacity, from 0 to 1. |
 | `offset_x`, `offset_y` | 0, 0 | Offset in UI units. Positive Y goes down. A selected plate still clears its marker. |
 | `range` | 30 | Maximum distance from the player in yalms. |
@@ -55,7 +54,7 @@ ui.nameplates.actor(actor_id, {
 })
 ```
 
-Each addon may attach up to 32 widgets per actor. They draw relative to the top left of the base plate in Modern UI units. All accept `x`, `y`,
+Each addon may attach up to 32 widgets per actor. They draw relative to the top left of the base plate in UI units. All accept `x`, `y`,
 `w`, `h` and `colour`. `text` draws `text`, `rect` draws a solid rectangle, and `status` draws the
 status icon for `id`. `bar` draws a fill at `value` (0–1) and optional `text`. A bar with a positive
 `duration` fills over that many seconds and then disappears. Pass `elapsed` in seconds to resume an in-progress

@@ -2443,7 +2443,7 @@ fn name_plates(
     sw: f32,
     sh: f32,
     view_proj: glam::Mat4,
-    target_marker: bool,
+    marker_clearance: Option<f32>,
 ) -> Vec<nameplates::Hit> {
     let project = |p: Vec3| -> Option<(f32, f32, [f32; 2], f32)> {
         let clip = view_proj * p.extend(1.0);
@@ -2462,8 +2462,7 @@ fn name_plates(
     hidden.extend(event::nameless(world));
     let looks = world.lua.looks();
     let custom = world.lua.nameplates();
-    let (mode, style) =
-        if world.modern { custom.config() } else { (nameplates::Mode::Off, nameplates::Style::default()) };
+    let (mode, style) = custom.config();
     let eye = (mode != nameplates::Mode::Off).then(|| App::camera(world).eye);
     let range_sq = style.range * style.range;
     let mut health_plates = Vec::new();
@@ -2528,11 +2527,10 @@ fn name_plates(
                 let enabled = actor.latest(|a| a.enabled).unwrap_or_else(|| mode.includes(category));
                 if enabled {
                     let selected = world.target == Some(*id);
-                    let marker = selected && target_marker;
-                    let mut anchor = [x, y];
-                    if marker && let Some((tx, ty)) = target_point(world, *id, sw, sh, view_proj) {
-                        anchor = [tx, ty - if world.prompt.is_some() { 10.0 } else { 0.0 }];
-                    }
+                    let marker =
+                        if selected { marker_clearance.zip(target_point(world, *id, sw, sh, view_proj)) } else { None };
+                    let anchor = marker
+                        .map_or([x, y], |(_, (tx, ty))| [tx, ty - if world.prompt.is_some() { 10.0 } else { 0.0 }]);
                     let style = actor.style(style);
                     health_plates.push(nameplates::Plate {
                         id: *id,
@@ -2542,7 +2540,7 @@ fn name_plates(
                         depth: z,
                         distance: distance_sq.sqrt(),
                         selected,
-                        marker,
+                        marker_clearance: marker.map(|(clearance, _)| clearance),
                         health: nameplates::health(world, *id, e),
                         colour: actor
                             .latest(|a| a.health_colour)
@@ -2613,7 +2611,8 @@ fn name_plates(
         }
     }
     gu.depth(None);
-    nameplates::paint(gu, &mut health_plates, [sw, sh], m, |point| {
+    let scale = if world.modern { gu.modern_scale.max(0.1) } else { 1.0 };
+    nameplates::paint(gu, &mut health_plates, [sw, sh], scale, m, |point| {
         eye.zip(world.ground.as_ref())
             .is_some_and(|(eye, ground)| ground.raycast(eye, point).is_some_and(|hit| hit + 0.05 < eye.distance(point)))
     })
@@ -4402,8 +4401,14 @@ fn world_hud(
     }
     gu.clear();
     gu.modern_skin(world.modern);
+    let target_cursor = "anc     anc_l";
+    let target_frame =
+        (world.target_since.elapsed().as_secs_f32() * 60.0 / 4.0) as usize % gu.lib_len(target_cursor).max(1);
     if !world.lua.hides("plates") {
-        world.nameplate_hits = name_plates(gu, world, sw, sh, view_proj, target_up || world.prompt.is_some());
+        let marker_clearance = (target_up || world.prompt.is_some()).then(|| {
+            if world.modern { modern::POINTER_CLEARANCE } else { -gu.sprite_top(target_cursor, target_frame).min(0.0) }
+        });
+        world.nameplate_hits = name_plates(gu, world, sw, sh, view_proj, marker_clearance);
     }
     // FUN_101630e0, first in the UI pass: over the plates (the scene's), under every window.
     credits::draw(gu, world, sw, sh);
@@ -4481,7 +4486,6 @@ fn world_hud(
     // In a prompt (FUN_101501a0 with +0xc4 set) the saved target keeps it and the pick gets a second one 10 px up,
     // tinted by range (FUN_10150610), and flashes (+0x88 |= 0x600) unless red.
     // The modern layer draws the pack's pointers where these go.
-    let frame = (world.target_since.elapsed().as_secs_f32() * 60.0 / 4.0) as usize % gu.lib_len("anc     anc_l").max(1);
     let mut pointers = Vec::new();
     if let Some(p) = world.prompt.as_ref() {
         if let Some((x, y)) = p.saved.and_then(|t| target_point(world, t, sw, sh, view_proj)) {
@@ -4510,7 +4514,7 @@ fn world_hud(
         if world.modern {
             world.modern_pointers.push((x / sw.max(1.0), y / sh.max(1.0), kind, tint));
         } else {
-            gu.sprite("anc     anc_l", frame, x.round(), y.round(), tint);
+            gu.sprite(target_cursor, target_frame, x.round(), y.round(), tint);
         }
     }
     if let (Some(_), true, None) = (world.target, target_up, world.prompt.as_ref())
@@ -5543,7 +5547,7 @@ fn world_hud(
     if event::cinema(world) {
         gu.clear();
         if !world.lua.hides("plates") {
-            name_plates(gu, world, sw, sh, view_proj, false);
+            name_plates(gu, world, sw, sh, view_proj, None);
         }
         world.nameplate_hits.clear();
         // The credits roll is drawn before the windows (FUN_1015f6a0), so cinema mode keeps it.
@@ -8836,8 +8840,7 @@ enum Confirm {
 
 impl World {
     fn nameplates_displayed(&self) -> bool {
-        self.modern
-            && !self.ui_hidden
+        !self.ui_hidden
             && !self.nameplate_hits.is_empty()
             && !self.lua.hides("plates")
             && self.lua.nameplates().mode() != nameplates::Mode::Off
